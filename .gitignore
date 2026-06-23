@@ -1,0 +1,33 @@
+# Node / frontend
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+frontend/.env*
+frontend/.cache/
+
+# Python / server
+server/.venv/
+server/venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.sqlite
+*.db
+**/frames/
+
+# Environment files & secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# YOLOv8 models and logs
+yolov8n.pt
+*.pt
+runs/
