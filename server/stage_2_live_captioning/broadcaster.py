@@ -11,16 +11,14 @@ from __future__ import annotations
 
 import logging
 import queue
-import time
 from typing import Any, Dict
 
 from server.shared.models import ChangeEvent
+# Reuse the millisecond-precision formatter so WS timestamps match the DB and
+# two captions in the same second don't collapse to an identical timestamp.
+from server.shared.storage.event_repository import _utc_iso
 
 logger = logging.getLogger(__name__)
-
-
-def _utc_iso(ts: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
 
 class CaptionBroadcaster:

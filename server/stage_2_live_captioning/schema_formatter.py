@@ -18,22 +18,16 @@ from __future__ import annotations
 
 import logging
 import os
-import time
 from typing import Optional
-
-import cv2
-import numpy as np
 
 from server.shared.env import config
 from server.shared.models import ChangeEvent
-from server.shared.storage.event_repository import EventRepository
+# Reuse the repository's millisecond-precision formatter so real-mode events
+# keep sub-second timestamps (whole-second stamps collapse duration_s to 0).
+from server.shared.storage.event_repository import EventRepository, _utc_iso
 from server.stage_2_live_captioning.sliding_window import SlidingWindowBuffer
 
 logger = logging.getLogger(__name__)
-
-
-def _utc_iso(ts: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
 
 class SchemaFormatter:
@@ -74,6 +68,8 @@ class SchemaFormatter:
         # ── JPEG save + image_path (redundancy fix #1) ─────────────────
         image_path: Optional[str] = None
         if config.ENABLE_ENRICHMENT:
+            import cv2  # deferred — only needed when enrichment writes JPEGs
+
             image_path = os.path.join(config.FRAMES_DIR, f"{event_id}.jpg")
             try:
                 os.makedirs(config.FRAMES_DIR, exist_ok=True)

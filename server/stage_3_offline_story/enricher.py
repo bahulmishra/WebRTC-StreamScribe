@@ -20,8 +20,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List
 
-import cv2
-
 from server.shared.env import config
 from server.shared.storage.event_repository import EventRepository
 
@@ -83,6 +81,8 @@ class OfflineEnricher:
         if not config.ENABLE_ENRICHMENT:
             logger.info("OfflineEnricher: ENABLE_ENRICHMENT=False — skipping.")
             return
+
+        import cv2  # deferred — only needed when enrichment actually runs
 
         events: List[Dict[str, Any]] = self._repo.get_pending_events(session_id)
         if not events:

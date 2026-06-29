@@ -5,7 +5,6 @@ from typing import Set
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from aiortc import RTCPeerConnection, RTCSessionDescription
 
 from server.shared.storage.event_repository import EventRepository
 from server.shared.env import config
@@ -63,6 +62,10 @@ async def signaling_offer(payload: SignalingOfferIn) -> SignalingOfferOut:
         )
 
     # Real WebRTC integration (Phase 3 — aiortc PeerConnection + track callbacks).
+    # Imported lazily so MOCK_MODE can run without aiortc installed (the server
+    # is meant to boot for frontend dev without GPU/WebRTC dependencies).
+    from aiortc import RTCPeerConnection, RTCSessionDescription
+
     offer = RTCSessionDescription(sdp=payload.sdp, type=payload.type)
     pc = RTCPeerConnection()
     _peer_connections.add(pc)
