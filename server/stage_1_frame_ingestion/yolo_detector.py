@@ -31,17 +31,24 @@ class YOLODetector:
     every frame, making appeared/left/moved detection impossible.
     """
 
-    def __init__(self, weights_path: str, conf_threshold: float = 0.4) -> None:
+    def __init__(self, weights_path: str, conf_threshold: float = 0.4, imgsz: int = 640) -> None:
         """
         Args:
             weights_path:    Path to .pt weights file (e.g. 'yolov8n.pt').
             conf_threshold:  Minimum YOLO confidence (§15 default 0.4).
+            imgsz:           Inference resolution. Lower (480/320) is faster on
+                             CPU at some accuracy cost; ultralytics auto-uses GPU
+                             when available.
         """
         from ultralytics import YOLO  # deferred — heavy import
 
         self._model = YOLO(weights_path)
         self._conf = conf_threshold
-        logger.info("YOLODetector loaded weights=%s conf=%.2f", weights_path, conf_threshold)
+        self._imgsz = imgsz
+        logger.info(
+            "YOLODetector loaded weights=%s conf=%.2f imgsz=%d",
+            weights_path, conf_threshold, imgsz,
+        )
 
     def detect(self, frame: np.ndarray) -> List[DetectedObject]:
         """
@@ -60,6 +67,7 @@ class YOLODetector:
                 frame,
                 persist=True,
                 conf=self._conf,
+                imgsz=self._imgsz,
                 verbose=False,
             )
         except Exception as exc:

@@ -41,6 +41,8 @@ class EnvConfig:
     TARGET_FPS: int               # default 10  per §15
     YOLO_WEIGHTS: str
     GIT_MODEL: str
+    YOLO_IMGSZ: int               # default 640; lower (e.g. 480/320) = faster YOLO on CPU
+    GIT_MAX_NEW_TOKENS: int       # default 40; caption length cap
     YOLO_CONF_THRESHOLD: float    # default 0.4 per §5.3
     MOVEMENT_RATIO: float         # default 0.5 per §5.4
     DEBOUNCE_FRAMES: int          # default 3   per §5.4
@@ -93,6 +95,8 @@ def load_config() -> EnvConfig:
         TARGET_FPS=get_setting("TARGET_FPS", default=10, cast=int),
         YOLO_WEIGHTS=get_setting("YOLO_WEIGHTS"),
         GIT_MODEL=get_setting("GIT_MODEL", default="microsoft/git-base"),
+        YOLO_IMGSZ=get_setting("YOLO_IMGSZ", default=640, cast=int),
+        GIT_MAX_NEW_TOKENS=get_setting("GIT_MAX_NEW_TOKENS", default=40, cast=int),
         YOLO_CONF_THRESHOLD=get_setting("YOLO_CONF_THRESHOLD", default=0.4, cast=float),
         MOVEMENT_RATIO=get_setting("MOVEMENT_RATIO", default=0.5, cast=float),
         DEBOUNCE_FRAMES=get_setting("DEBOUNCE_FRAMES", default=3, cast=int),

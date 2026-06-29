@@ -120,6 +120,7 @@ class Stage1Pipeline:
             self._yolo = YOLODetector(
                 weights_path=config.YOLO_WEIGHTS,
                 conf_threshold=config.YOLO_CONF_THRESHOLD,
+                imgsz=config.YOLO_IMGSZ,
             )
 
         frame_id: int = 0

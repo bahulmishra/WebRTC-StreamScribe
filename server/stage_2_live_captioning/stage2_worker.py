@@ -114,6 +114,8 @@ class Stage2Worker:
         # Load model in the worker thread so the main asyncio event loop is not blocked
         try:
             self._captioner.load()
+            # Warm up once so the FIRST real caption doesn't eat graph/CUDA init.
+            self._captioner.warmup()
         except Exception as exc:
             logger.error("Stage2Worker failed to load GITCaptioner: %s", exc)
             self._stop.set()  # Prevent the loop from starting, let the thread exit cleanly.
