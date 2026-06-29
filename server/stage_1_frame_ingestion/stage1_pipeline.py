@@ -16,14 +16,12 @@ from __future__ import annotations
 import logging
 import queue
 import threading
-import time
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import numpy as np
 
 from server.shared.env import config
 from server.shared.models import ChangeEvent
-from server.stage_1_frame_ingestion.webcam_capture import raw_frame_queue
 from server.stage_1_frame_ingestion.yolo_detector import YOLODetector
 from server.stage_1_frame_ingestion.change_detector import SceneChangeDetector
 from server.stage_1_frame_ingestion.dedup_gate import DedupGate
@@ -31,9 +29,6 @@ from server.stage_1_frame_ingestion.prefix_builder import TextPrefixBuilder
 from server.stage_1_frame_ingestion.event_builder import ChangeEventBuilder
 
 logger = logging.getLogger(__name__)
-
-# Target inter-frame interval based on configured FPS.
-_FRAME_INTERVAL_S: float = 1.0 / max(config.TARGET_FPS, 1)
 
 
 class Stage1Pipeline:
@@ -48,15 +43,23 @@ class Stage1Pipeline:
     — this is natural backpressure on Stage 1, not an error.
     """
 
-    def __init__(self, session_id: str, event_bus: "queue.Queue[ChangeEvent]", broadcast_queue: "queue.Queue[Dict[str, Any]]" = None) -> None:
+    def __init__(
+        self,
+        session_id: str,
+        event_bus: "queue.Queue[ChangeEvent]",
+        raw_frame_queue: "queue.Queue[np.ndarray]",
+        broadcast_queue: "Optional[queue.Queue[Dict[str, Any]]]" = None,
+    ) -> None:
         """
         Args:
             session_id: Active session ID attached to every ChangeEvent.
             event_bus:  threading.Queue(maxsize=20) shared with Stage 2.
+            raw_frame_queue: this session's input frame queue (fed by consume_track).
             broadcast_queue: threading.Queue for live detections to WebSocket.
         """
         self._session_id = session_id
         self._event_bus = event_bus
+        self._raw_frame_queue = raw_frame_queue
         self._broadcast_queue = broadcast_queue
         self._stop = threading.Event()
 
@@ -93,6 +96,12 @@ class Stage1Pipeline:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=5.0)
+        # Drain any leftover frames so they can't leak into a future session.
+        while True:
+            try:
+                self._raw_frame_queue.get_nowait()
+            except queue.Empty:
+                break
         logger.info("Stage1Pipeline stopped for session %s", self._session_id)
 
     # ------------------------------------------------------------------
@@ -114,22 +123,18 @@ class Stage1Pipeline:
             )
 
         frame_id: int = 0
-        last_frame_time: float = 0.0
 
         while not self._stop.is_set():
             # ── 1. Fetch frame (blocking with timeout so stop() is responsive) ──
+            # FPS pacing happens at ingestion (consume_track) and is naturally
+            # bounded by YOLO latency (~80-120ms/frame). We do NOT re-throttle
+            # here: dequeuing a frame and then dropping it on a timing check
+            # would discard already-buffered valid frames.
             try:
-                frame: np.ndarray = raw_frame_queue.get(timeout=1.0)
+                frame: np.ndarray = self._raw_frame_queue.get(timeout=1.0)
             except queue.Empty:
                 continue
 
-            # ── 2. Frame rate throttle (respect TARGET_FPS) ────────────────
-            now = time.monotonic()
-            elapsed = now - last_frame_time
-            if elapsed < _FRAME_INTERVAL_S:
-                # Too early — drop this frame (freshness-first policy).
-                continue
-            last_frame_time = now
             frame_id += 1
 
             # ── 3. YOLO detection ─────────────────────────────────────────

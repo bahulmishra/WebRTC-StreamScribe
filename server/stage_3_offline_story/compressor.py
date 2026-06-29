@@ -89,6 +89,16 @@ class EventCompressor:
                 current = self._copy_event(next_event)
 
         merged.append(current)
+
+        # Recompute duration_s from the post-merge timeline. The pre-merge
+        # durations (set by SessionCloser) measured each event to its ORIGINAL
+        # neighbour; after merging, a record's span runs to the NEXT surviving
+        # record. The last record keeps its original duration (event → end).
+        for i in range(len(merged) - 1):
+            start = _parse_ts_float(merged[i]["timestamp"])
+            nxt = _parse_ts_float(merged[i + 1]["timestamp"])
+            merged[i]["duration_s"] = max(0.0, nxt - start)
+
         logger.info(
             "EventCompressor: %d → %d events after compression.", len(events), len(merged)
         )

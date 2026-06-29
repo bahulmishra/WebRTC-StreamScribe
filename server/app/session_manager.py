@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from server.shared.env import config
-from server.shared.storage.event_repository import EventRepository
+from server.shared.storage.event_repository import EventRepository, _utc_iso
+from server.stage_1_frame_ingestion.webcam_capture import new_frame_queue
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,9 @@ class SessionManager:
         self._change_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=20)
         # Architecture §4.3: broadcast_queue — Stage2→WebSocket server
         self._broadcast_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=50)
+        # Per-session raw frame queue (fed by consume_track, drained by Stage 1).
+        # Owned here so frames never cross between concurrent sessions.
+        self._raw_frame_queue = new_frame_queue()
 
         self._worker_thread: Optional[threading.Thread] = None
         self._stage1: Optional[Any] = None    # Stage1Pipeline (real mode)
@@ -161,6 +165,10 @@ class SessionManager:
         """Return the broadcast queue consumed by captions_ws.py."""
         return self._broadcast_queue
 
+    def get_raw_frame_queue(self) -> "queue.Queue":
+        """Return this session's raw frame queue (fed by consume_track)."""
+        return self._raw_frame_queue
+
     # ------------------------------------------------------------------
     # Mock mode
     # ------------------------------------------------------------------
@@ -184,7 +192,7 @@ class SessionManager:
         """
         while not self._stop.is_set():
             event_id = str(uuid.uuid4())
-            ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            ts = _utc_iso()  # millisecond precision — distinct per event
             scene = random.choice(_MOCK_SCENES)
             track_id = random.randint(1, 99)
 
@@ -267,6 +275,7 @@ class SessionManager:
         self._stage1 = Stage1Pipeline(
             session_id=self.session_id,
             event_bus=self._change_queue,
+            raw_frame_queue=self._raw_frame_queue,
             broadcast_queue=self._broadcast_queue,
         )
         self._stage1.start()
@@ -287,10 +296,14 @@ class SessionManager:
         from server.stage_3_offline_story.story_writer import StoryWriter
 
         # ── Session Closer ──────────────────────────────────────────────
+        # Pass the worker's stop() so the closer drains the Event Bus first,
+        # THEN stops Stage 2 — Stage 1 is already stopped (above), so no new
+        # events are produced during the drain.
         closer = SessionCloser(
             repo=self._repo,
             change_queue=self._change_queue,
             worker_thread=self._worker_thread,
+            stop_worker=self._stage2.stop if self._stage2 else None,
         )
         closer.close(self.session_id)
 
@@ -317,6 +330,12 @@ class SessionManager:
             logging.getLogger(__name__).error(
                 "SessionManager: Stage 3 story generation failed: %s", exc
             )
+            # Surface the failure so the frontend stops polling and can show an
+            # error instead of waiting forever for 'story_generated'.
+            try:
+                self._repo.set_session_status(self.session_id, "story_failed")
+            except Exception:
+                pass
 
 
 class SessionManagerRegistry:
@@ -330,9 +349,16 @@ class SessionManagerRegistry:
 
     @classmethod
     def get_or_create(cls, session_id: str) -> SessionManager:
+        # Create-and-register under the lock, but start() OUTSIDE the lock so a
+        # slow start (DB I/O + thread spawn + model load) can't block registry
+        # access for every other session.
+        created = False
         with cls._lock:
-            if session_id not in cls._sessions:
+            mgr = cls._sessions.get(session_id)
+            if mgr is None:
                 mgr = SessionManager(session_id=session_id)
-                mgr.start()
                 cls._sessions[session_id] = mgr
-            return cls._sessions[session_id]
+                created = True
+        if created:
+            mgr.start()
+        return mgr

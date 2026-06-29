@@ -3,7 +3,9 @@ import type { DetectionBox } from "./useCaptionWebSocket";
 
 interface BoundingBoxOverlayProps {
   boxes: DetectionBox[];
-  videoRef: React.RefObject<HTMLVideoElement>;
+  // Accept a nullable ref — App creates useRef<HTMLVideoElement | null>(null),
+  // and React 18 types treat RefObject<T | null> as distinct from RefObject<T>.
+  videoRef: React.RefObject<HTMLVideoElement | null>;
   mirrored: boolean; // if the video is flipped (e.g. webcam)
 }
 

@@ -75,8 +75,8 @@ async def signaling_offer(payload: SignalingOfferIn) -> SignalingOfferOut:
     @pc.on("track")
     def on_track(track):
         if track.kind == "video":
-            # Consume track in background to feed into the YOLO frame queue
-            asyncio.create_task(consume_track(track))
+            # Consume track in background, feeding THIS session's frame queue.
+            asyncio.create_task(consume_track(track, manager.get_raw_frame_queue()))
 
     await pc.setRemoteDescription(offer)
     answer = await pc.createAnswer()

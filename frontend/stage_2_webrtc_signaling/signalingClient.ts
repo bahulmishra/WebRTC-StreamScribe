@@ -78,6 +78,14 @@ export async function applyAnswer(
   pc: RTCPeerConnection,
   answer: SignalingAnswer
 ): Promise<void> {
+  // MOCK_MODE returns a placeholder answer ("v=0\nmock-answer\n") with no media
+  // ("m=") line. Skip applying it — setRemoteDescription would reject on the
+  // malformed SDP, and there is no real peer to negotiate with anyway.
+  const validType = answer.type === "answer" || answer.type === "pranswer";
+  if (!validType || !answer.sdp || !answer.sdp.includes("m=")) {
+    return;
+  }
+
   await pc.setRemoteDescription({
     type: answer.type as RTCSdpType,
     sdp: answer.sdp,

@@ -108,9 +108,20 @@ class GITCaptioner:
             max_new_tokens=40,
         )
 
-        # Decode and strip the prefix tokens from the output.
-        full_text: str = self._processor.batch_decode(
-            output_ids, skip_special_tokens=True
-        )[0]
+        # GIT returns the forced prefix tokens prepended to the generated
+        # continuation. Slice them off so the caption isn't duplicated, then
+        # re-attach the human-readable prefix once.
+        prompt_len = input_ids.shape[1] if input_ids is not None else 0
+        gen_ids = output_ids[:, prompt_len:]
+        continuation: str = self._processor.batch_decode(
+            gen_ids, skip_special_tokens=True
+        )[0].strip()
 
-        return full_text.strip()
+        if continuation:
+            caption = f"{prefix} {continuation}".strip() if prefix else continuation
+        else:
+            # Model produced nothing beyond the prefix — fall back to the
+            # prefix itself so the caption is never empty (§7.1 contract).
+            caption = f"{prefix}." if prefix else ""
+
+        return caption

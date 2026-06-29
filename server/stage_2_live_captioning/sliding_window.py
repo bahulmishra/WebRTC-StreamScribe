@@ -86,10 +86,14 @@ class SlidingWindowBuffer:
         if not self._window or not track_ids:
             return None
 
+        # The deque is ordered oldest→newest, so the FIRST matching slot is the
+        # earliest appearance. Stop there — overwriting on every match would
+        # leave us with the most-recent timestamp and a dwell time of ~0.
         earliest_ts: Optional[float] = None
         for slot in self._window:
             if track_ids & slot["track_ids"]:   # any overlap
                 earliest_ts = slot["timestamp"]
+                break
 
         if earliest_ts is None:
             return None

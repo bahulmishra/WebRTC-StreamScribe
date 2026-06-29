@@ -21,24 +21,30 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-# Bounded threading.Queue — prevents memory growth if Stage 1 YOLO is slow.
-# maxsize=5 at 10 FPS → ~0.5s buffer before frame drops begin.
-# Consumed by stage1_pipeline.py (Stage 1 background thread).
-raw_frame_queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=5)
+
+def new_frame_queue() -> "queue.Queue[np.ndarray]":
+    """Create a fresh bounded frame queue for one session.
+
+    maxsize=5 at 10 FPS → ~0.5s buffer before frame drops begin. Each session
+    owns its own queue (created by SessionManager) so frames from one session
+    can never be dequeued by another session's Stage 1 pipeline.
+    """
+    return queue.Queue(maxsize=5)
 
 
-async def consume_track(track) -> None:
+async def consume_track(track, target_queue: "queue.Queue[np.ndarray]") -> None:
     """Read VideoFrames from an aiortc track, convert to BGR numpy, enqueue.
 
     Loops calling ``await track.recv()`` until the track ends.  Each decoded
     ``VideoFrame`` is converted to a BGR24 numpy array via the ``av``
-    ``to_ndarray`` helper and placed onto ``raw_frame_queue`` with a
+    ``to_ndarray`` helper and placed onto ``target_queue`` with a
     non-blocking put_nowait.  When the queue is full the incoming frame is
     silently dropped — the pipeline always favours freshness over completeness.
 
     Args:
-        track: An aiortc ``VideoStreamTrack`` (or any object implementing
-               ``await track.recv() -> VideoFrame``).
+        track:        An aiortc ``VideoStreamTrack`` (or any object implementing
+                      ``await track.recv() -> VideoFrame``).
+        target_queue: The session's raw frame queue (owned by SessionManager).
     """
     from aiortc.mediastreams import MediaStreamError  # local import — aiortc optional
 
@@ -55,8 +61,12 @@ async def consume_track(track) -> None:
 
         # Convert aiortc VideoFrame → BGR numpy via PyAV.
         # format="bgr24" matches OpenCV's channel order expected by YOLO.
+        # to_ndarray() may return a view backed by PyAV's internal plane buffer,
+        # which can be recycled once `frame` is garbage-collected. Copy into an
+        # owned, contiguous array so the frame stays valid across the thread
+        # boundary (the Stage 1 thread dequeues it later).
         try:
-            img: np.ndarray = frame.to_ndarray(format="bgr24")
+            img: np.ndarray = np.ascontiguousarray(frame.to_ndarray(format="bgr24"))
         except Exception as exc:
             logger.error("Failed to convert VideoFrame to BGR: %s", exc)
             continue
@@ -65,6 +75,6 @@ async def consume_track(track) -> None:
         # threading.Queue.put_nowait() is thread-safe and can be called
         # from a coroutine running in the asyncio event loop.
         try:
-            raw_frame_queue.put_nowait(img)
+            target_queue.put_nowait(img)
         except queue.Full:
             logger.debug("raw_frame_queue full — dropping incoming frame")

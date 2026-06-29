@@ -25,24 +25,27 @@ export function SessionSummarySidebar({ sessionId, serverBaseUrl, onClose }: Ses
       try {
         const res = await fetch(`${serverBaseUrl}/sessions/${sessionId}/summary`);
         if (!res.ok) {
-          if (res.status === 404) {
-            // Still generating or not saved yet.
-            if (active) timer = setTimeout(poll, 2000);
-          } else {
-            setError(`Failed to fetch summary: ${res.status}`);
-          }
+          // 404 = not saved yet; any other non-ok is treated as transient and
+          // retried rather than permanently stopping the poll.
+          if (active) timer = setTimeout(poll, res.status === 404 ? 2000 : 3000);
           return;
         }
 
         const json: SummaryData = await res.json();
         if (active) setData(json);
 
+        if (json.status === "story_failed") {
+          if (active) setError("Story generation failed on the server.");
+          return; // terminal — stop polling
+        }
+
         // If story is not ready, keep polling.
         if (json.status !== "story_generated" && active) {
           timer = setTimeout(poll, 2500);
         }
       } catch (err) {
-        if (active) setError(String(err));
+        // Transient network error — retry instead of giving up forever.
+        if (active) timer = setTimeout(poll, 3000);
       }
     };
 

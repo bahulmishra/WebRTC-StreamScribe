@@ -45,21 +45,24 @@ class DedupGate:
 
         current_ids: Set[int] = {c.track_id for c in changes}
 
-        # Check if any change is a 'changed' or 'disappeared' action. If so, DO NOT drop!
-        has_new_actions = any(c.action in ["changed", "disappeared"] for c in changes)
+        # 'changed' / 'disappeared' are always meaningful state transitions and
+        # must pass. Only redundant appeared-only re-triggers on already-known
+        # tracks (the debounce firing repeatedly with no new object) are dropped.
+        all_appeared = all(c.action == "appeared" for c in changes)
 
-        # Drop when current set is a proper subset of last accepted set AND there are no new actions
-        # (no new track_id has appeared since the last event, and no movement/disappearance).
-        if not has_new_actions and current_ids <= self._last_track_ids:
+        if all_appeared and current_ids <= self._last_track_ids:
             logger.debug(
-                "DedupGate: dropped — current_ids=%s <= last_ids=%s",
+                "DedupGate: dropped — appeared-only current_ids=%s <= last_ids=%s",
                 current_ids,
                 self._last_track_ids,
             )
             return None
 
-        # Accept: update state.
-        self._last_track_ids = current_ids
+        # Accept and remember every track seen. Union (never overwrite with a
+        # smaller set) so a later 'changed'/'disappeared' event carrying fewer
+        # track_ids can't erase knowledge of other in-scene tracks and thereby
+        # let a stale appeared-only re-trigger slip through.
+        self._last_track_ids = self._last_track_ids | current_ids
         return changes
 
     def reset(self) -> None:

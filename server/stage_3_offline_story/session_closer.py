@@ -33,21 +33,29 @@ class SessionCloser:
     Architecture §10.1 — orchestrates clean session shutdown.
     """
 
+    # Max seconds to wait for Stage 2 to finish processing queued events.
+    _DRAIN_TIMEOUT_S: float = 20.0
+
     def __init__(
         self,
         repo: EventRepository,
         change_queue: "queue.Queue",
         worker_thread: threading.Thread,
+        stop_worker=None,
     ) -> None:
         """
         Args:
             repo:           EventRepository instance.
             change_queue:   The Event Bus queue (Stage 1 → Stage 2).
             worker_thread:  Stage 2 worker thread reference.
+            stop_worker:    Optional callable that signals the Stage 2 worker to
+                            stop and joins its thread. Called AFTER the queue is
+                            drained so no in-flight events are lost.
         """
         self._repo = repo
         self._change_queue = change_queue
         self._worker_thread = worker_thread
+        self._stop_worker = stop_worker
 
     def close(self, session_id: str) -> None:
         """
@@ -58,27 +66,43 @@ class SessionCloser:
         """
         logger.info("SessionCloser: closing session %s", session_id)
 
-        # ── 2. Drain Event Bus (wait until all ChangeEvents are processed) ──
-        try:
-            if not self._worker_thread or not self._worker_thread.is_alive():
-                logger.warning("SessionCloser: Stage 2 thread is dead. Manually draining Event Bus.")
-                while not self._change_queue.empty():
-                    try:
-                        self._change_queue.get_nowait()
-                        self._change_queue.task_done()
-                    except queue.Empty:
-                        break
+        # ── 2. Drain Event Bus with a bounded wait ─────────────────────
+        # Stage 1 is already stopped, so no new events arrive. We wait (with a
+        # deadline) for the still-running worker to process what's queued. We do
+        # NOT use the un-timeout-able Queue.join() — if the worker had already
+        # died with items pending, join() would block forever.
+        worker_alive = bool(self._worker_thread and self._worker_thread.is_alive())
+        if worker_alive:
+            deadline = time.monotonic() + self._DRAIN_TIMEOUT_S
+            while time.monotonic() < deadline:
+                if self._change_queue.unfinished_tasks == 0:
+                    break
+                if not self._worker_thread.is_alive():
+                    break  # worker died mid-drain — stop waiting, drain manually below
+                time.sleep(0.05)
             else:
-                self._change_queue.join()
-            logger.info("SessionCloser: Event Bus drained.")
-        except Exception as exc:
-            logger.error("SessionCloser: queue.join() error: %s", exc)
+                logger.warning("SessionCloser: drain timed out after %.0fs.", self._DRAIN_TIMEOUT_S)
 
-        # ── 3. Join Stage 2 worker thread ──────────────────────────────
-        if self._worker_thread and self._worker_thread.is_alive():
+        # ── 3. Signal Stage 2 to stop and join its thread ─────────────
+        if self._stop_worker:
+            try:
+                self._stop_worker()  # sets stop flag + joins worker thread
+            except Exception as exc:
+                logger.error("SessionCloser: stop_worker error: %s", exc)
+        elif self._worker_thread and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=15.0)
             if self._worker_thread.is_alive():
                 logger.warning("SessionCloser: Stage 2 thread did not exit cleanly.")
+
+        # ── 3b. Drain any leftover items so unfinished_tasks reaches 0 ──
+        # (Only safe now that the worker is stopped — no concurrent consumer.)
+        while not self._change_queue.empty():
+            try:
+                self._change_queue.get_nowait()
+                self._change_queue.task_done()
+            except queue.Empty:
+                break
+        logger.info("SessionCloser: Event Bus drained.")
 
         # ── 4. Mark session as ended in DB ─────────────────────────────
         try:

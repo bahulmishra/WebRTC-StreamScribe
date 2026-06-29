@@ -114,7 +114,9 @@ export async function buildOffer(
 
   // Collect gathered candidates from the final SDP (non-trickle approach).
   const candidates: RTCIceCandidateInit[] = [];
-  const finalSdp = pc.localDescription?.sdp ?? preferredSdp;
+  // localDescription is set after setLocalDescription(); fall back to the
+  // original offer SDP, then to an empty string to satisfy the string type.
+  const finalSdp = pc.localDescription?.sdp ?? offer.sdp ?? "";
 
   // Parse a=candidate lines from the final local SDP for the payload.
   finalSdp.split("\r\n").forEach((line) => {

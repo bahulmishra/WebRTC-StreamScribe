@@ -3,14 +3,23 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 
 def _utc_iso(ts: Optional[float] = None) -> str:
+    """ISO8601 UTC timestamp with millisecond precision.
+
+    Millisecond precision is required so two events captured within the same
+    wall-clock second receive distinct timestamps — otherwise duration_s
+    computation collapses to 0.0 and chronological ordering is undefined.
+    """
     t = time.time() if ts is None else ts
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+    base = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t))
+    millis = int((t - int(t)) * 1000)
+    return f"{base}.{millis:03d}Z"
 
 
 class EventRepository:
@@ -31,6 +40,11 @@ class EventRepository:
 
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        # The single connection is shared across threads (Stage 2 worker writes
+        # while SessionCloser/Stage 3 reads). check_same_thread=False only
+        # silences Python's guard; it does NOT make sqlite3 thread-safe, so a
+        # re-entrant lock serializes every execute()+commit() pair.
+        self._lock = threading.RLock()
         # Guard flag — ensure_schema() executes DDL exactly once per connection.
         self._schema_ensured: bool = False
 
@@ -42,6 +56,12 @@ class EventRepository:
         """
         if self._schema_ensured:
             return
+        with self._lock:
+            if self._schema_ensured:
+                return
+            self._ensure_schema_locked()
+
+    def _ensure_schema_locked(self) -> None:
         cur = self.conn.cursor()
         cur.execute("PRAGMA journal_mode=WAL;")
         cur.execute("PRAGMA foreign_keys=ON;")
@@ -98,26 +118,28 @@ class EventRepository:
 
     def start_session(self, session_id: str) -> None:
         self.ensure_schema()  # no-op after first call
-        self.conn.execute(
-            """
-            INSERT OR IGNORE INTO sessions (session_id, started_at, status)
-            VALUES (?, ?, 'active')
-            """,
-            (session_id, _utc_iso()),
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                """
+                INSERT OR IGNORE INTO sessions (session_id, started_at, status)
+                VALUES (?, ?, 'active')
+                """,
+                (session_id, _utc_iso()),
+            )
+            self.conn.commit()
 
     def end_session(self, session_id: str) -> None:
         self.ensure_schema()
-        self.conn.execute(
-            """
-            UPDATE sessions
-            SET ended_at = ?, status = 'ended'
-            WHERE session_id = ?
-            """,
-            (_utc_iso(), session_id),
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                """
+                UPDATE sessions
+                SET ended_at = ?, status = 'ended'
+                WHERE session_id = ?
+                """,
+                (_utc_iso(), session_id),
+            )
+            self.conn.commit()
 
     def save_scene_event(
         self,
@@ -136,52 +158,55 @@ class EventRepository:
         # but we do NOT call start_session() on every write: session lifecycle
         # is managed explicitly by SessionManager.start() → repo.start_session().
         self.ensure_schema()
-        self.conn.execute(
-            """
-            INSERT OR REPLACE INTO scene_events
-            (event_id, session_id, timestamp, duration_s, objects_json, caption, caption_source, image_path, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                event_id,
-                session_id,
-                timestamp,
-                duration_s,
-                json.dumps(objects_json),
-                caption,
-                caption_source,
-                image_path,
-                status,
-            ),
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                """
+                INSERT OR REPLACE INTO scene_events
+                (event_id, session_id, timestamp, duration_s, objects_json, caption, caption_source, image_path, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event_id,
+                    session_id,
+                    timestamp,
+                    duration_s,
+                    json.dumps(objects_json),
+                    caption,
+                    caption_source,
+                    image_path,
+                    status,
+                ),
+            )
+            self.conn.commit()
 
     def get_all_events(self, session_id: str) -> List[Dict[str, Any]]:
         self.ensure_schema()  # no-op after first call
-        rows = self.conn.execute(
-            """
-            SELECT event_id, session_id, timestamp, duration_s, objects_json, caption, caption_source, image_path, status
-            FROM scene_events
-            WHERE session_id = ?
-            ORDER BY timestamp ASC
-            """,
-            (session_id,),
-        ).fetchall()
-        self.conn.commit()  # Close read transaction
+        # rowid tie-break gives a deterministic order for events that share a
+        # timestamp (insertion order) so the chronological array is stable.
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT event_id, session_id, timestamp, duration_s, objects_json, caption, caption_source, image_path, status
+                FROM scene_events
+                WHERE session_id = ?
+                ORDER BY timestamp ASC, rowid ASC
+                """,
+                (session_id,),
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def get_pending_events(self, session_id: str) -> List[Dict[str, Any]]:
         self.ensure_schema()  # no-op after first call
-        rows = self.conn.execute(
-            """
-            SELECT event_id, session_id, timestamp, duration_s, objects_json, caption, caption_source, image_path, status
-            FROM scene_events
-            WHERE session_id = ? AND status = 'pending'
-            ORDER BY timestamp ASC
-            """,
-            (session_id,),
-        ).fetchall()
-        self.conn.commit()  # Close read transaction
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT event_id, session_id, timestamp, duration_s, objects_json, caption, caption_source, image_path, status
+                FROM scene_events
+                WHERE session_id = ? AND status = 'pending'
+                ORDER BY timestamp ASC, rowid ASC
+                """,
+                (session_id,),
+            ).fetchall()
         return [dict(r) for r in rows]
 
     def update_caption(
@@ -193,66 +218,82 @@ class EventRepository:
         status: str = "enriched",
     ) -> None:
         self.ensure_schema()  # no-op after first call
-        self.conn.execute(
-            """
-            UPDATE scene_events
-            SET caption = ?, caption_source = ?, status = ?
-            WHERE event_id = ?
-            """,
-            (caption, source, status, event_id),
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                """
+                UPDATE scene_events
+                SET caption = ?, caption_source = ?, status = ?
+                WHERE event_id = ?
+                """,
+                (caption, source, status, event_id),
+            )
+            self.conn.commit()
 
     def save_detections(
         self, *, event_id: str, session_id: str, detections_json: List[Dict[str, Any]]
     ) -> None:
         self.ensure_schema()  # no-op after first call
-        self.conn.execute(
-            """
-            INSERT OR REPLACE INTO event_detections (event_id, session_id, detections_json)
-            VALUES (?, ?, ?)
-            """,
-            (event_id, session_id, json.dumps(detections_json)),
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                """
+                INSERT OR REPLACE INTO event_detections (event_id, session_id, detections_json)
+                VALUES (?, ?, ?)
+                """,
+                (event_id, session_id, json.dumps(detections_json)),
+            )
+            self.conn.commit()
 
     def update_duration_s(self, session_id: str, duration_s_by_event_id: Dict[str, float]) -> None:
         self.ensure_schema()  # no-op after first call
-        for event_id, ds in duration_s_by_event_id.items():
-            self.conn.execute(
-                "UPDATE scene_events SET duration_s = ? WHERE event_id = ? AND session_id = ?",
-                (ds, event_id, session_id),
-            )
-        self.conn.commit()
+        # All updates committed atomically under one lock so a concurrent
+        # commit can't flush a partial set.
+        with self._lock:
+            for event_id, ds in duration_s_by_event_id.items():
+                self.conn.execute(
+                    "UPDATE scene_events SET duration_s = ? WHERE event_id = ? AND session_id = ?",
+                    (ds, event_id, session_id),
+                )
+            self.conn.commit()
 
     def save_summary(
         self, *, session_id: str, narrative: str, key_moments: List[Any]
     ) -> None:
         self.ensure_schema()  # no-op after first call
-        self.conn.execute(
-            """
-            UPDATE sessions
-            SET narrative = ?,
-                key_moments_json = ?,
-                story_generated_at = ?,
-                status = 'story_generated'
-            WHERE session_id = ?
-            """,
-            (narrative, json.dumps(key_moments), _utc_iso(), session_id),
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                """
+                UPDATE sessions
+                SET narrative = ?,
+                    key_moments_json = ?,
+                    story_generated_at = ?,
+                    status = 'story_generated'
+                WHERE session_id = ?
+                """,
+                (narrative, json.dumps(key_moments), _utc_iso(), session_id),
+            )
+            self.conn.commit()
+
+    def set_session_status(self, session_id: str, status: str) -> None:
+        """Update only the lifecycle status (e.g. 'story_failed')."""
+        self.ensure_schema()  # no-op after first call
+        with self._lock:
+            self.conn.execute(
+                "UPDATE sessions SET status = ? WHERE session_id = ?",
+                (status, session_id),
+            )
+            self.conn.commit()
 
     def get_session_summary(self, session_id: str) -> Optional[Dict[str, Any]]:
         self.ensure_schema()
-        row = self.conn.execute(
-            """
-            SELECT status, narrative, key_moments_json, story_generated_at
-            FROM sessions
-            WHERE session_id = ?
-            """,
-            (session_id,)
-        ).fetchone()
-        self.conn.commit()  # Close read transaction
+        with self._lock:
+            row = self.conn.execute(
+                """
+                SELECT status, narrative, key_moments_json, story_generated_at
+                FROM sessions
+                WHERE session_id = ?
+                """,
+                (session_id,)
+            ).fetchone()
         if not row:
             return None
         return dict(row)

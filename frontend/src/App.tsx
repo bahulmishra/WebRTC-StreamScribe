@@ -153,6 +153,19 @@ export default function App() {
     pcRef.current = null;
   }, []);
 
+  // ── Stop session ─────────────────────────────────────────────────────
+  // Defined before start() so start() can list it as a dependency (it calls
+  // stop() from the screen-share onEnded callback).
+  const stop = useCallback(() => {
+    setStatus("stopping");
+    setWsEnabled(false);
+    disconnectWs();
+    releaseCapture();
+    if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
+    setCaptionVisible(false);
+    setStatus("stopped");
+  }, [disconnectWs, releaseCapture]);
+
   // ── Start session ────────────────────────────────────────────────────
   const start = useCallback(async () => {
     setError("");
@@ -210,18 +223,7 @@ export default function App() {
     // Stage 3: start WebSocket caption stream.
     setWsEnabled(true);
     setStatus("listening");
-  }, [source, sessionId]);
-
-  // ── Stop session ─────────────────────────────────────────────────────
-  const stop = useCallback(() => {
-    setStatus("stopping");
-    setWsEnabled(false);
-    disconnectWs();
-    releaseCapture();
-    if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
-    setCaptionVisible(false);
-    setStatus("stopped");
-  }, [disconnectWs, releaseCapture]);
+  }, [source, sessionId, stop]);
 
   // ── New session ──────────────────────────────────────────────────────
   const newSession = useCallback(() => {

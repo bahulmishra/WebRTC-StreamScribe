@@ -123,7 +123,9 @@ export function useCaptionWebSocket(options: UseCaptionWebSocketOptions) {
     onStatusChange("stopped");
   }, [clearTimers, onStatusChange]);
 
-  // React to enabled changes.
+  // React to enabled changes. connect/disconnect are memoized (useCallback),
+  // so including them keeps the subscribe handshake bound to the current
+  // sessionId/serverBaseUrl instead of a stale closure.
   useEffect(() => {
     if (enabled) {
       userStoppedRef.current = false;
@@ -131,8 +133,7 @@ export function useCaptionWebSocket(options: UseCaptionWebSocketOptions) {
     } else {
       disconnect();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled]);
+  }, [enabled, connect, disconnect]);
 
   // Cleanup on unmount.
   useEffect(() => {
