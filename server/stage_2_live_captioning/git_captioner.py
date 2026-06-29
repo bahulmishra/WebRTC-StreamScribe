@@ -68,6 +68,17 @@ class GITCaptioner:
         self._model = AutoModelForCausalLM.from_pretrained(self._model_name, torch_dtype=dtype)
         self._model.to(self._device)
         self._model.eval()
+
+        # CPU-only int8 dynamic quantization (opt-in). Quantizes Linear layers
+        # → ~40% faster on CPU at a minor caption-quality cost. Pointless on GPU
+        # (fp16 is already faster), so gated on CPU + GIT_QUANTIZE.
+        if self._device == "cpu" and getattr(config, "GIT_QUANTIZE", False):
+            import torch.nn as nn
+            self._model = torch.quantization.quantize_dynamic(
+                self._model, {nn.Linear}, dtype=torch.qint8
+            )
+            logger.info("GIT-base int8 dynamic-quantized for CPU inference.")
+
         self._loaded = True
         logger.info("GIT-base loaded successfully on %s.", self._device)
 
