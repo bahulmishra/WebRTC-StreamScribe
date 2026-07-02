@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import collections
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -49,6 +50,7 @@ class Stage1Pipeline:
         event_bus: "queue.Queue[ChangeEvent]",
         raw_frame_queue: "queue.Queue[np.ndarray]",
         broadcast_queue: "Optional[queue.Queue[Dict[str, Any]]]" = None,
+        captioner: Optional[Any] = None,
     ) -> None:
         """
         Args:
@@ -56,11 +58,14 @@ class Stage1Pipeline:
             event_bus:  threading.Queue(maxsize=20) shared with Stage 2.
             raw_frame_queue: this session's input frame queue (fed by consume_track).
             broadcast_queue: threading.Queue for live detections to WebSocket.
+            captioner:  Shared GITCaptioner instance for upstream vision extraction.
         """
         self._session_id = session_id
         self._event_bus = event_bus
         self._raw_frame_queue = raw_frame_queue
         self._broadcast_queue = broadcast_queue
+        self._captioner = captioner
+        self._rolling_buffer = collections.deque(maxlen=6)
         self._stop = threading.Event()
 
         # Instantiate Stage 1 modules (YOLO is instantiated inside _run)
@@ -83,6 +88,7 @@ class Stage1Pipeline:
         self._stop.clear()
         self._change_detector.reset()
         self._dedup_gate.reset()
+        self._rolling_buffer.clear()
         self._thread = threading.Thread(
             target=self._run,
             name=f"stage1-{self._session_id[:8]}",
@@ -137,6 +143,9 @@ class Stage1Pipeline:
                 continue
 
             frame_id += 1
+            
+            # ── 2. Add to rolling buffer ──────────────────────────────────
+            self._rolling_buffer.append(frame)
 
             # ── 3. YOLO detection ─────────────────────────────────────────
             detections = self._yolo.detect(frame)
@@ -165,8 +174,24 @@ class Stage1Pipeline:
             # ── 6. Build text prefix ──────────────────────────────────────
             prefix = self._prefix_builder.build(accepted)
 
-            # ── 7. Assemble ChangeEvent and push to Event Bus ─────────────
-            event = self._event_builder.build(frame, accepted, prefix, self._session_id)
+            # ── 7. Prepare sequence of 6 frames ───────────────────────────
+            frames_list = list(self._rolling_buffer)
+            if not frames_list:
+                continue  # Edge case: no frames in buffer
+            # Padding rule: duplicate the earliest frame until we have 6 frames
+            while len(frames_list) < 6:
+                frames_list.insert(0, frames_list[0])
+            
+            # Verification check
+            assert len(frames_list) == 6, "Stage 1 rolling buffer must contain exactly 6 frames"
+
+            # ── 7.5 Upstream Vision Extraction (NumPy Boundary) ───────────
+            # Run the vision encoder ONCE and detach to CPU numpy array.
+            embedding_tensor = self._captioner.encode_image(frames_list)
+            embedding_np = embedding_tensor.detach().cpu().numpy()
+
+            # ── 8. Assemble ChangeEvent and push to Event Bus ─────────────
+            event = self._event_builder.build(frames_list, accepted, prefix, self._session_id, embedding_np)
             try:
                 # Blocking put — provides natural backpressure if Stage 2 is slow.
                 self._event_bus.put(event, timeout=2.0)

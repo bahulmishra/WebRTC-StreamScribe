@@ -37,6 +37,7 @@ class ChangeEvent:
     event_id:   str         # uuid4 string
     session_id: str
     timestamp:  float       # Unix epoch — time of YOLO trigger (not GIT completion)
-    frame:      object      # np.ndarray BGR — clean copy, NO overlays, NO bounding boxes
+    frames:     List[object] # List of np.ndarray BGR frames (e.g. 6 frames for Vatex)
+    embedding:  object      # 1D NumPy array (cpu)
     changes:    List[ObjectChange]
     prefix:     str         # Text prefix for GIT autoregressive injection e.g. "A dog"

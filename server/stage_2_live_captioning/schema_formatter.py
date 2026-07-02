@@ -73,7 +73,8 @@ class SchemaFormatter:
             image_path = os.path.join(config.FRAMES_DIR, f"{event_id}.jpg")
             try:
                 os.makedirs(config.FRAMES_DIR, exist_ok=True)
-                cv2.imwrite(image_path, change_event.frame)
+                # Save the most recent frame in the sequence (the trigger frame)
+                cv2.imwrite(image_path, change_event.frames[-1])
             except Exception as exc:
                 logger.error("JPEG save failed for event_id=%s: %s", event_id, exc)
                 image_path = None  # don't reference a file that wasn't saved

@@ -130,6 +130,18 @@ Rules you must follow:
 
 ---
 
+## Phase 8 — Video-Native Vatex Upgrade (Action Recognition)
+
+- [x] Upgrade model to `microsoft/git-base-vatex` for continuous motion and action inference.
+- [x] Add a 6-frame rolling buffer `collections.deque(maxlen=6)` to Stage 1.
+- [x] Modify `ChangeEvent` schema to accept a sequence of frames instead of a single static frame.
+- [x] Enforce 5D tensor structure `(1, 6, 3, 224, 224)` within `GITCaptioner`.
+- [x] Implement global spatial-temporal average pooling across patches and time for Semantic Deduplication.
+- [x] Implement Warmup Bypass for the first 2 events to combat padding-induced deduplication loops.
+- [x] Implement Secondary Text Deduplication Fallback using `SlidingWindowBuffer` to catch pixel-drift.
+
+---
+
 ## 🔄 End-of-Session Update Prompt
 
 > When you are done working in a session, say **"update docs"** and the LLM will run this automatically.

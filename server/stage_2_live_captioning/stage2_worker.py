@@ -47,22 +47,26 @@ class Stage2Worker:
         event_bus: "queue.Queue[ChangeEvent]",
         broadcast_queue: "queue.Queue",
         repo: EventRepository,
+        captioner: Any = None,
     ) -> None:
         """
         Args:
             event_bus:       threading.Queue(maxsize=20) — reads ChangeEvents.
             broadcast_queue: threading.Queue(maxsize=50) — pushes CaptionEvents.
             repo:            EventRepository — writes SceneEvents.
+            captioner:       Shared GITCaptioner instance for generation.
         """
         self._event_bus = event_bus
         self._repo = repo
 
         # Sub-module instances.
-        self._captioner = GITCaptioner(model_name=config.GIT_MODEL)
+        self._captioner = captioner
         self._window = SlidingWindowBuffer()
         self._dedup = CaptionDedupFilter()
         self._broadcaster = CaptionBroadcaster(broadcast_queue)
         self._formatter = SchemaFormatter(repo)
+
+        self._event_count = 0
 
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -79,6 +83,7 @@ class Stage2Worker:
         self._stop.clear()
         self._window.clear()
         self._dedup.reset()
+        self._event_count = 0
 
         # Model is now loaded inside _run() to avoid blocking the event loop
 
@@ -111,14 +116,6 @@ class Stage2Worker:
 
     def _run(self) -> None:
         """Stage 2 event processing loop."""
-        # Load model in the worker thread so the main asyncio event loop is not blocked
-        try:
-            self._captioner.load()
-            # Warm up once so the FIRST real caption doesn't eat graph/CUDA init.
-            self._captioner.warmup()
-        except Exception as exc:
-            logger.error("Stage2Worker failed to load GITCaptioner: %s", exc)
-            self._stop.set()  # Prevent the loop from starting, let the thread exit cleanly.
 
         while not self._stop.is_set():
             # ── 1. Fetch ChangeEvent from Event Bus (blocking, 1s timeout) ──
@@ -138,22 +135,30 @@ class Stage2Worker:
 
     def _process(self, event: ChangeEvent) -> None:
         """Process a single ChangeEvent through the full Stage 2 pipeline."""
-        # ── 2a. Visual Embedding Extraction ───────────────────────────
-        pixel_values, embedding = self._captioner.encode_image(event.frame)
+        self._event_count += 1
 
         # ── 2b. Caption dedup filter (Semantic Gate) ──────────────────
-        if not self._dedup.accept(embedding):
+        # Bypass gate during warmup (first 2 events) to combat padded-frame dup loop,
+        # but ALWAYS evaluate .accept() so it updates its internal baseline embedding.
+        accepted_by_dedup = self._dedup.accept(event.embedding)
+        if not accepted_by_dedup and self._event_count > 2:
             return  # visually duplicate scene — skip text generation, nothing saved
 
-        # ── 3. GIT-base inference ─────────────────────────────────────
-        raw_caption = self._captioner.caption(event.frame, event.prefix, pixel_values)
+        # ── 3. GIT-base inference (Native Single Pass) ─────────────────
+        raw_caption = self._captioner.caption(event.frames, event.prefix)
+
+        # ── 3b. Secondary Text Deduplication (Fallback) ────────────────
+        # Prevents pixel-drift from looping identical text strings
+        last_slot = self._window.last
+        if self._event_count > 1 and last_slot and raw_caption == last_slot["caption"]:
+            return  # fallback duplicate — nothing broadcast, nothing saved
 
         # ── 4. Push into sliding window ───────────────────────────────
         self._window.push(
             event_id=event.event_id,
             timestamp=event.timestamp,
             caption=raw_caption,
-            embedding=embedding,
+            embedding=event.embedding,
         )
 
         # ── 5a. Broadcast CaptionEvent to WebSocket clients ───────────

@@ -15,7 +15,7 @@ Prefix injection mechanism (§5.6):
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 import numpy as np
 
@@ -35,7 +35,7 @@ class GITCaptioner:
     falling back to CPU fp32 otherwise — no config or behavioural change on CPU.
     """
 
-    def __init__(self, model_name: str = "microsoft/git-base") -> None:
+    def __init__(self, model_name: str = "microsoft/git-base-vatex") -> None:
         self._model_name = model_name
         self._processor = None
         self._model = None
@@ -88,7 +88,8 @@ class GITCaptioner:
         if not self._loaded:
             self.load()
         try:
-            self._generate(np.zeros((64, 64, 3), dtype=np.uint8), "A")
+            dummy_frames = [np.zeros((224, 224, 3), dtype=np.uint8)] * 6
+            self._generate(dummy_frames, "A")
         except Exception as exc:
             logger.debug("GITCaptioner warmup skipped: %s", exc)
 
@@ -96,13 +97,12 @@ class GITCaptioner:
     # Public API
     # ------------------------------------------------------------------
 
-    def encode_image(self, frame: np.ndarray) -> tuple[Any, Any]:
+    def encode_image(self, frames: List[np.ndarray]) -> Any:
         """
-        Run the image through the vision encoder to get pixel_values and a 1D visual embedding.
+        Run the 6 frames through the vision encoder to get a 1D visual embedding.
         
         Returns:
-            pixel_values: torch.Tensor shape (1, C, H, W)
-            embedding: torch.Tensor shape (hidden_dim,) mean-pooled from patch embeddings.
+            embedding: torch.Tensor shape (768,) mean-pooled from all patch embeddings.
         """
         if not self._loaded:
             self.load()
@@ -110,29 +110,33 @@ class GITCaptioner:
         import torch
         from PIL import Image
 
-        pil_image = Image.fromarray(frame[:, :, ::-1])
-        inputs = self._processor(images=pil_image, return_tensors="pt")
+        pil_images = [Image.fromarray(f[:, :, ::-1]) for f in frames]
+        # Native 5D batching by passing [pil_images]
+        inputs = self._processor(images=[pil_images], return_tensors="pt")
+        
         pixel_values = inputs["pixel_values"].to(self._device)
+            
         if self._fp16:
             pixel_values = pixel_values.half()
 
         with torch.inference_mode():
-            vision_outputs = self._model.git.image_encoder(pixel_values)
-            # mean pooling over the patches (dim=1) -> shape (hidden_dim,)
-            embedding = vision_outputs.last_hidden_state.mean(dim=1).squeeze(0)
+            # Pass the native 5D pixel values directly into the main model's git layer
+            outputs = self._model.git(pixel_values=pixel_values)
+            # This automatically handles the internal temporal sequence parsing safely!
+            last_hidden_state = outputs.last_hidden_state 
+            # Now mean-pool across the sequence dimension for your (768,) vector
+            embedding = last_hidden_state.mean(dim=1).squeeze(0)
             
-        return pixel_values, embedding
+        return embedding
 
-    def caption(self, frame: np.ndarray, prefix: str, pixel_values: Optional[Any] = None) -> str:
+    def caption(self, frames: List[np.ndarray], prefix: str) -> str:
         """
-        Generate a natural-language caption for one BGR numpy frame.
+        Generate a natural-language caption for a sequence of frames.
 
         Args:
-            frame:  np.ndarray, shape (H, W, 3), BGR channel order.
+            frames: List of np.ndarray, each shape (H, W, 3), BGR channel order.
             prefix: Natural-language prefix from TextPrefixBuilder.
                     Injected as forced start tokens — GIT continues from here.
-            pixel_values: Optional pre-computed pixel_values tensor to avoid 
-                          re-running the processor on the image.
 
         Returns:
             Caption string (never empty; falls back to YOLO-derived string
@@ -142,7 +146,7 @@ class GITCaptioner:
             self.load()
 
         try:
-            return self._generate(frame, prefix, pixel_values)
+            return self._generate(frames, prefix)
         except Exception as exc:
             logger.error("GIT inference error: %s", exc)
             return f"{prefix}."   # graceful fallback — prefix itself is meaningful
@@ -151,28 +155,23 @@ class GITCaptioner:
     # Private
     # ------------------------------------------------------------------
 
-    def _generate(self, frame: np.ndarray, prefix: str, pixel_values: Optional[Any] = None) -> str:
+    def _generate(self, frames: List[np.ndarray], prefix: str) -> str:
         """Run the actual HuggingFace forward pass."""
         import torch  # deferred
         from PIL import Image  # deferred
 
-        if pixel_values is None:
-            # Convert BGR numpy → RGB PIL (CLIP encoder expects RGB).
-            pil_image = Image.fromarray(frame[:, :, ::-1])
-            # Processor encodes both image pixels and prefix tokens.
-            inputs = self._processor(
-                images=pil_image,
-                text=prefix,
-                return_tensors="pt",
-            )
-            pixel_values = inputs["pixel_values"].to(self._device)
-            if self._fp16:
-                pixel_values = pixel_values.half()
-            input_ids = inputs.get("input_ids")
-        else:
-            # We already have pixel_values, just process the text.
-            inputs = self._processor(text=prefix, return_tensors="pt")
-            input_ids = inputs.get("input_ids")
+        pil_images = [Image.fromarray(f[:, :, ::-1]) for f in frames]
+        inputs = self._processor(
+            images=[pil_images],
+            text=prefix,
+            return_tensors="pt",
+        )
+        pixel_values = inputs["pixel_values"].to(self._device)
+        
+        if self._fp16:
+            pixel_values = pixel_values.half()
+            
+        input_ids = inputs.get("input_ids")
 
         if input_ids is not None:
             input_ids = input_ids.to(self._device)

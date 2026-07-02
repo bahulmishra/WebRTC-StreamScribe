@@ -10,7 +10,7 @@ Tests cover:
   - reset() clears state
 """
 import unittest
-import torch
+import numpy as np
 
 from server.stage_2_live_captioning.dedup_filter import CaptionDedupFilter
 
@@ -18,16 +18,10 @@ from server.stage_2_live_captioning.dedup_filter import CaptionDedupFilter
 class TestCaptionDedupFilter(unittest.TestCase):
     def setUp(self):
         self.f = CaptionDedupFilter(threshold=0.95)
-        # Create a base embedding
-        self.base_emb = torch.ones(768)
-        
-        # Create a highly similar embedding (cosine sim ~ 1.0)
-        self.sim_emb = self.base_emb.clone()
-        self.sim_emb[0] = 1.0001
-        
-        # Create a divergent embedding (cosine sim ~ 0.0)
-        self.diff_emb = torch.zeros(768)
-        self.diff_emb[0] = 1.0
+        # Mock embeddings as 1D NumPy arrays
+        self.base_emb = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+        self.sim_emb = np.array([1.0, 0.01, 0.0], dtype=np.float32)
+        self.diff_emb = np.array([0.0, 1.0, 0.0], dtype=np.float32)
 
     def test_first_embedding_accepted(self):
         result = self.f.accept(self.base_emb)

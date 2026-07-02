@@ -31,18 +31,19 @@ class ChangeEventBuilder:
 
     def build(
         self,
-        frame: np.ndarray,
+        frames: List[np.ndarray],
         changes: List[ObjectChange],
         prefix: str,
         session_id: str,
+        embedding: object,
     ) -> ChangeEvent:
         """
         Build a ChangeEvent from Stage 1 outputs.
 
         Args:
-            frame:      Current BGR numpy frame from the decoder thread.
-                        IMPORTANT: frame.copy() is called — the original
-                        buffer may be reused by Stage 1 after this call.
+            frames:     List of BGR numpy frames representing a continuous video clip.
+                        IMPORTANT: frame.copy() is called for each frame — the original
+                        buffers may be reused by Stage 1 after this call.
             changes:    Confirmed ObjectChange list from DedupGate.
             prefix:     Natural-language prefix from TextPrefixBuilder.
             session_id: Active session identifier.
@@ -54,7 +55,8 @@ class ChangeEventBuilder:
             event_id=str(uuid.uuid4()),
             session_id=session_id,
             timestamp=time.time(),          # Unix epoch — time of YOLO trigger
-            frame=frame.copy(),             # CLEAN copy — no overlays, no bboxes
+            frames=[f.copy() for f in frames], # CLEAN copy — no overlays, no bboxes
+            embedding=embedding,
             changes=changes,
             prefix=prefix,
         )

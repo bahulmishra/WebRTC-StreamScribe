@@ -261,22 +261,29 @@ class SessionManager:
         """Start Stage 1 + Stage 2 real pipeline threads."""
         from server.stage_1_frame_ingestion.stage1_pipeline import Stage1Pipeline
         from server.stage_2_live_captioning.stage2_worker import Stage2Worker
+        from server.stage_2_live_captioning.git_captioner import GITCaptioner
+
+        # Instantiate the shared GPU model for both stages
+        self._captioner = GITCaptioner(config.GIT_MODEL)
+        self._captioner.load()
+        self._captioner.warmup()
 
         # Stage 2 starts first — it must be ready to consume before Stage 1 produces.
         self._stage2 = Stage2Worker(
             event_bus=self._change_queue,
             broadcast_queue=self._broadcast_queue,
             repo=self._repo,
+            captioner=self._captioner,
         )
         self._stage2.start()
         self._worker_thread = self._stage2._thread  # for stop() join reference
 
-        # Stage 1 pipeline.
         self._stage1 = Stage1Pipeline(
             session_id=self.session_id,
             event_bus=self._change_queue,
             raw_frame_queue=self._raw_frame_queue,
             broadcast_queue=self._broadcast_queue,
+            captioner=self._captioner,
         )
         self._stage1.start()
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Optional
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -29,28 +30,33 @@ class CaptionDedupFilter:
         self._last_embedding: Optional[Any] = None
         self._threshold = threshold
 
-    def accept(self, embedding: Any) -> bool:
+    def accept(self, embedding: np.ndarray) -> bool:
         """
         Decide whether the scene should be accepted or dropped based on visual similarity.
 
         Args:
-            embedding: 1D torch.Tensor from GITCaptioner.
+            embedding: 1D NumPy array from Stage 1 extraction.
 
         Returns:
             True  → accept (run text generation + broadcast + save)
             False → drop (skip text generation, do nothing)
         """
-        import torch.nn.functional as F
-
         if self._last_embedding is None:
-            self._last_embedding = embedding.detach()
+            self._last_embedding = embedding.copy()
             logger.debug("CaptionDedupFilter: ACCEPT (first embedding)")
             return True
 
-        similarity = F.cosine_similarity(embedding.unsqueeze(0), self._last_embedding.unsqueeze(0)).item()
+        # Native numpy cosine similarity
+        norm_a = np.linalg.norm(embedding)
+        norm_b = np.linalg.norm(self._last_embedding)
+        
+        if norm_a == 0 or norm_b == 0:
+            similarity = 0.0
+        else:
+            similarity = float(np.dot(embedding, self._last_embedding) / (norm_a * norm_b))
         
         if similarity < self._threshold:
-            self._last_embedding = embedding.detach()
+            self._last_embedding = embedding.copy()
             logger.debug("CaptionDedupFilter: ACCEPT (similarity=%.3f < %.3f)", similarity, self._threshold)
             return True
 
