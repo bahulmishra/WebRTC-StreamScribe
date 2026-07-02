@@ -620,9 +620,9 @@ COMPLETE  ← sessions.status = 'story_generated'
 
 | File | Status | Notes |
 |---|---|---|
-| `server/stage_2_live_captioning/sliding_window.py` | ✅ Built | deque-based hot memory |
-| `server/stage_2_live_captioning/git_captioner.py` | ✅ Built | GIT-base + prefix injection |
-| `server/stage_2_live_captioning/dedup_filter.py` | ✅ Built | caption dedup filter |
+| `server/stage_2_live_captioning/sliding_window.py` | ✅ Built | deque-based hot memory; stores visual embeddings |
+| `server/stage_2_live_captioning/git_captioner.py` | ✅ Built | GIT-base + prefix injection; extracts visual embeddings |
+| `server/stage_2_live_captioning/dedup_filter.py` | ✅ Built | semantic dedup filter using cosine similarity |
 | `server/stage_2_live_captioning/broadcaster.py` | ✅ Built | CaptionEvent → broadcast_queue |
 | `server/stage_2_live_captioning/schema_formatter.py` | ✅ Built | SceneEvent write + JPEG gating |
 | `server/stage_2_live_captioning/stage2_worker.py` | ✅ Built | full Stage 2 background thread |
@@ -664,7 +664,7 @@ COMPLETE  ← sessions.status = 'story_generated'
 | `README.md` | ✅ Built | Quick-start, architecture overview, directory structure, config reference, privacy |
 | `server/tests/test_event_repository.py` | ✅ Built | Schema, session lifecycle, SceneEvent CRUD, lean objects, 5 redundancy fixes |
 | `server/tests/test_change_detector.py` | ✅ Built | appeared/moved/disappeared, debounce, GC, reset |
-| `server/tests/test_caption_dedup.py` | ✅ Built | subset rule, same/different caption, reset |
+| `server/tests/test_caption_dedup.py` | ✅ Built | semantic dedup using cosine similarity |
 | `server/tests/test_compressor.py` | ✅ Built | 5s merge window, field stripping (PayloadSchemaBuilder) |
 | Server smoke test (mock captions → browser) | ⬜ Manual | Run `uvicorn server.main:app --reload` and verify WS output |
 | Frontend smoke test (npm run dev) | ⬜ Manual | Run `npm run dev` in `/frontend` and verify caption overlay |
@@ -679,3 +679,4 @@ COMPLETE  ← sessions.status = 'story_generated'
 | D5 | `finalized` status | Present in blueprint §11 | Removed per redundancy fix #5 | Never written by any module |
 | D6 | `objects_json` content | Full payload with `track_id`+`bbox` | Lean format only; full in `event_detections` when enrichment on | Redundancy fix #3 |
 | D7 | `image_path` always set | Blueprint implies unconditional | `NULL` when `ENABLE_ENRICHMENT=False` | Redundancy fix #1 |
+| D8 | Stage 2 Deduplication | YOLO track_id subset rule | GIT visual embeddings (Cosine Similarity) | Solves tracking inaccuracies and limits redundant text generation |

@@ -44,71 +44,92 @@ export function CaptionOverlay({
       id="caption-overlay"
       style={{
         position: "absolute",
-        bottom: 0,
+        bottom: "8%",
         left: 0,
         right: 0,
-        padding: "20px 24px 16px",
-        background:
-          "linear-gradient(to top, rgba(0,0,0,0.72) 60%, transparent)",
+        display: "flex",
+        justifyContent: "center",
         pointerEvents: "none",
         userSelect: "none",
       }}
     >
+      <div
+        style={{
+          background: "rgba(255, 255, 255, 0.7)",
+          backdropFilter: "blur(12px)",
+          WebkitBackdropFilter: "blur(12px)",
+          padding: "12px 24px",
+          borderRadius: 9999,
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          boxShadow: "0 4px 12px rgba(0,0,0,0.1)",
+          transition: `opacity ${fadeDurationMs}ms ease-out`,
+          opacity: visible ? 1 : 0.5,
+          maxWidth: "80%",
+        }}
+      >
+        {/* Frame Tick */}
+        <div
+          style={{
+            width: 8,
+            height: 8,
+            borderRadius: "50%",
+            backgroundColor: "var(--color-indigo)",
+            flexShrink: 0,
+          }}
+        />
+
+        {/* AI LOG Label */}
+        <div
+          style={{
+            fontSize: 10,
+            fontWeight: 700,
+            color: "var(--text-secondary)",
+            backgroundColor: "rgba(0,0,0,0.05)",
+            padding: "2px 6px",
+            borderRadius: 4,
+            textTransform: "uppercase",
+            letterSpacing: "0.05em",
+            flexShrink: 0,
+          }}
+        >
+          AI LOG
+        </div>
+
+        {/* Caption text */}
+        <div
+          id="caption-text"
+          style={{
+            fontSize: 16,
+            fontWeight: 700,
+            color: "var(--text-primary)",
+            lineHeight: 1.2,
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+        >
+          {caption || "Waiting for captions…"}
+        </div>
+      </div>
+      
       {/* Reconnecting badge */}
       {reconnecting && (
         <div
-          id="reconnect-badge"
           style={{
-            display: "inline-block",
-            marginBottom: 10,
+            position: "absolute",
+            top: -30,
             background: "#f5a623",
             color: "#000",
             fontSize: 11,
             fontWeight: 700,
             padding: "2px 10px",
             borderRadius: 999,
-            letterSpacing: "0.06em",
             textTransform: "uppercase",
           }}
         >
           Reconnecting…
-        </div>
-      )}
-
-      {/* Caption text */}
-      <div
-        id="caption-text"
-        style={{
-          fontSize: 20,
-          fontWeight: 600,
-          color: "#fff",
-          lineHeight: 1.35,
-          textShadow: "0 1px 4px rgba(0,0,0,0.8)",
-          transition: `opacity ${fadeDurationMs}ms ease-out`,
-          opacity: visible ? 1 : 0.5,
-        }}
-      >
-        {caption || (
-          <span style={{ color: "rgba(255,255,255,0.35)", fontWeight: 400 }}>
-            Waiting for captions…
-          </span>
-        )}
-      </div>
-
-      {/* Detected objects line */}
-      {objectSummary && (
-        <div
-          id="objects-line"
-          style={{
-            marginTop: 6,
-            fontSize: 12,
-            color: "rgba(255,255,255,0.65)",
-            fontFamily: "monospace",
-            transition: `opacity ${fadeDurationMs}ms ease-out`,
-            opacity: visible ? 1 : 0.5,
-          }}
-        >
-          {objectSummary}
         </div>
       )}
     </div>

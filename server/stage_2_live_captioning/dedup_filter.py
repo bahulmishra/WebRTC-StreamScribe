@@ -1,61 +1,62 @@
 """
 server/stage_2_live_captioning/dedup_filter.py
 
-Architecture §7.2 — Caption Dedup Filter.
+Architecture §7.2 — Caption Dedup Filter (Semantic).
 
-Prevents UI flooding and duplicate DB records when GIT produces the same
-caption for consecutive events on the same objects.
+Prevents UI flooding and duplicate DB records when the visual scene has not
+meaningfully changed.
 
-Rule: DROP if caption == last accepted caption AND current track_ids ⊆ last
-accepted track_ids. The subset condition ensures the same caption string
-still passes through if a NEW object has entered the scene.
+Rule: DROP if the Cosine Similarity between the new visual embedding and the
+last accepted visual embedding exceeds a high threshold (e.g., 0.95). This
+allows us to skip the expensive text generation step on identical scenes.
 """
 from __future__ import annotations
 
 import logging
-from typing import Set
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
 
 class CaptionDedupFilter:
     """
-    Architecture §7.2 — Stage 2 caption-level dedup.
+    Architecture §7.2 — Stage 2 caption-level dedup via Embeddings.
 
-    Stateful — _last_caption and _last_track_ids are updated on every accept.
+    Stateful — _last_embedding is updated on every accept.
     """
 
-    def __init__(self) -> None:
-        self._last_caption: str = ""
-        self._last_track_ids: Set[int] = set()
+    def __init__(self, threshold: float = 0.95) -> None:
+        self._last_embedding: Optional[Any] = None
+        self._threshold = threshold
 
-    def accept(self, caption: str, current_track_ids: Set[int]) -> bool:
+    def accept(self, embedding: Any) -> bool:
         """
-        Decide whether the caption should be accepted or dropped.
+        Decide whether the scene should be accepted or dropped based on visual similarity.
 
         Args:
-            caption:           Raw caption string from GITCaptioner.
-            current_track_ids: Set of track_ids that triggered this event.
+            embedding: 1D torch.Tensor from GITCaptioner.
 
         Returns:
-            True  → accept (broadcast + save to DB)
-            False → drop (do nothing)
+            True  → accept (run text generation + broadcast + save)
+            False → drop (skip text generation, do nothing)
         """
-        # Accept if caption is different OR new track_id appeared.
-        if caption != self._last_caption or not (current_track_ids <= self._last_track_ids):
-            self._last_caption = caption
-            self._last_track_ids = set(current_track_ids)
-            logger.debug("CaptionDedupFilter: ACCEPT caption=%r", caption[:60])
+        import torch.nn.functional as F
+
+        if self._last_embedding is None:
+            self._last_embedding = embedding.detach()
+            logger.debug("CaptionDedupFilter: ACCEPT (first embedding)")
             return True
 
-        logger.debug(
-            "CaptionDedupFilter: DROP — same caption=%r for same/subset track_ids=%s",
-            caption[:60],
-            current_track_ids,
-        )
+        similarity = F.cosine_similarity(embedding.unsqueeze(0), self._last_embedding.unsqueeze(0)).item()
+        
+        if similarity < self._threshold:
+            self._last_embedding = embedding.detach()
+            logger.debug("CaptionDedupFilter: ACCEPT (similarity=%.3f < %.3f)", similarity, self._threshold)
+            return True
+
+        logger.debug("CaptionDedupFilter: DROP (similarity=%.3f >= %.3f)", similarity, self._threshold)
         return False
 
     def reset(self) -> None:
         """Clear state — call between sessions."""
-        self._last_caption = ""
-        self._last_track_ids = set()
+        self._last_embedding = None

@@ -53,7 +53,7 @@ class SchemaFormatter:
         Args:
             caption:       Accepted caption string from CaptionDedupFilter.
             change_event:  Originating ChangeEvent from Stage 1.
-            window:        Current SlidingWindowBuffer (for dwell estimation).
+            window:        Current SlidingWindowBuffer (for context history).
         """
         event_id = change_event.event_id
         session_id = change_event.session_id
@@ -98,9 +98,8 @@ class SchemaFormatter:
             except Exception as exc:
                 logger.error("save_detections failed: %s", exc)
 
-        # ── Dwell time estimation from sliding window ──────────────────
-        track_ids = {c.track_id for c in change_event.changes}
-        dwell_s = window.estimate_dwell_s(track_ids)
+        # ── Temporal logic offloaded ──────────────────────────────────
+        dwell_s = None
 
         # ── Persist SceneEvent ─────────────────────────────────────────
         try:

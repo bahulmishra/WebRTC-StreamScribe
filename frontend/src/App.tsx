@@ -58,6 +58,8 @@ const STUN_SERVER =
 const CAPTION_FADE_MS = 5000;    // §3.4
 const CAPTION_FADE_TRANSITION = CAPTION_FADE_MS / 4;  // CSS opacity transition
 
+type CaptionLog = { timestamp: string, source: string, text: string };
+
 type AppStatus =
   | "idle"
   | "requesting-source"
@@ -113,6 +115,8 @@ export default function App() {
   const [captionVisible, setCaptionVisible] = useState<boolean>(false);
   const [liveBoxes, setLiveBoxes] = useState<DetectionBox[]>([]);
   const [wsStatus, setWsStatus] = useState<WsStatus>("stopped");
+  const [captionHistory, setCaptionHistory] = useState<CaptionLog[]>([]);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
 
   // WebRTC + stream refs
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -128,11 +132,18 @@ export default function App() {
     setCaption(text);
     setCaptionObjects(objects);
     setCaptionVisible(true);
+    
+    setCaptionHistory(prev => [{
+      timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
+      source: source === "webcam" ? "CAM_01" : "SCREEN",
+      text
+    }, ...prev]);
+
     if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
     fadeTimerRef.current = setTimeout(() => {
       setCaptionVisible(false);
     }, CAPTION_FADE_MS);
-  }, []);
+  }, [source]);
 
   // ── WebSocket hook ───────────────────────────────────────────────────
   const { disconnect: disconnectWs } = useCaptionWebSocket({
@@ -253,237 +264,331 @@ export default function App() {
   return (
     <div
       style={{
-        fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
-        minHeight: "100vh",
-        background: "#0f1117",
-        color: "#e8e8e8",
         display: "flex",
+        flexDirection: "column",
+        height: "100vh",
+        background: "var(--bg-workspace)",
+        color: "var(--text-primary)",
+        overflow: "hidden"
       }}
     >
-      <div style={{ flex: 1, padding: "24px 20px", boxSizing: "border-box", overflowY: "auto" }}>
-        {/* ── Header ─────────────────────────────────────────────────── */}
-        <header style={{ maxWidth: 860, margin: "0 auto 24px" }}>
-        <h1
+      {/* ── Global Top Header ── */}
+      <header
+        style={{
+          display: "flex",
+          alignItems: "center",
+          height: 56,
+          padding: "0 16px",
+          background: "var(--bg-panel)",
+          borderBottom: "1px solid var(--border-grid)",
+          flexShrink: 0,
+        }}
+      >
+        <button
+          onClick={() => setSidebarOpen(!sidebarOpen)}
           style={{
-            margin: 0,
-            fontSize: 22,
-            fontWeight: 700,
-            letterSpacing: "-0.02em",
+            background: "transparent",
+            border: "1px solid var(--border-grid)",
+            borderRadius: 6,
+            width: 36,
+            height: 36,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            cursor: "pointer",
+            marginRight: 16
           }}
         >
-          🎬 Smart Scene Captioning
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ width: 16, height: 2, background: "var(--text-primary)" }} />
+            <div style={{ width: 16, height: 2, background: "var(--text-primary)" }} />
+            <div style={{ width: 16, height: 2, background: "var(--text-primary)" }} />
+          </div>
+        </button>
+        <h1 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+          👁️ WebRTC Vision Captioner Dashboard
         </h1>
-        <p style={{ margin: "4px 0 0", fontSize: 13, color: "#666" }}>
-          Blueprint 2.5 · Local GIT-base + Cloud LLM narrative
-        </p>
-      </header>
-
-      <main style={{ maxWidth: 860, margin: "0 auto" }}>
-        {/* ── Control bar ──────────────────────────────────────────── */}
+        <div style={{ flex: 1 }} />
         <div
           style={{
             display: "flex",
-            flexWrap: "wrap",
-            gap: 12,
             alignItems: "center",
-            marginBottom: 20,
+            background: "rgba(34, 197, 94, 0.1)",
+            padding: "4px 12px",
+            borderRadius: 999,
+            gap: 8,
           }}
         >
-          {/* Source toggle */}
-          <SourceSelector
-            value={source}
-            onChange={setSource}
-            disabled={isActive || isBusy}
-          />
-
-          {/* Action buttons */}
-          <div style={{ display: "flex", gap: 8, marginLeft: "auto" }}>
-            <button
-              id="btn-start"
-              onClick={start}
-              disabled={isActive || isBusy}
-              style={btnStyle(isActive || isBusy, "#1a73e8")}
-            >
-              ▶ Start
-            </button>
-            <button
-              id="btn-stop"
-              onClick={stop}
-              disabled={!isActive && !isBusy}
-              style={btnStyle(!isActive && !isBusy, "#e8433a")}
-            >
-              ■ Stop
-            </button>
-            <button
-              id="btn-new-session"
-              onClick={newSession}
-              title="Start a new session (new session_id)"
-              style={btnStyle(false, "#555")}
-            >
-              ↺ New
-            </button>
-          </div>
-        </div>
-
-        {/* ── Status row ───────────────────────────────────────────── */}
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-          <span
-            id="status-dot"
-            style={{
-              display: "inline-block",
-              width: 10,
-              height: 10,
-              borderRadius: "50%",
-              background: STATUS_COLOR[status],
-              flexShrink: 0,
-              boxShadow: isActive ? `0 0 6px ${STATUS_COLOR[status]}` : "none",
-              transition: "background 0.3s ease",
-            }}
-          />
-          <span id="status-label" style={{ fontSize: 13, color: "#aaa" }}>
-            {STATUS_LABEL[status]}
-            {reconnecting && (
-              <span style={{ color: "#f5a623", marginLeft: 8 }}>
-                (WebSocket reconnecting…)
-              </span>
-            )}
-          </span>
-
-          {/* Session ID badge */}
-          <span
-            title="Session ID"
-            style={{
-              marginLeft: "auto",
-              fontFamily: "monospace",
-              fontSize: 11,
-              color: "#444",
-              maxWidth: 220,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {sessionId}
-          </span>
-        </div>
-
-        {/* ── Error message ─────────────────────────────────────────── */}
-        {status === "error" && error && (
           <div
-            id="error-banner"
             style={{
-              background: "#2d1315",
-              border: "1px solid #5c1e22",
-              borderRadius: 8,
-              padding: "10px 16px",
-              marginBottom: 16,
-              fontSize: 13,
-              color: "#f08080",
-            }}
-          >
-            ⚠ {error}
-          </div>
-        )}
-
-        {/* ── Video + Caption ───────────────────────────────────────── */}
-        <div
-          id="video-container"
-          style={{
-            position: "relative",
-            width: "100%",
-            aspectRatio: "16/9",
-            background: "#1a1d24",
-            borderRadius: 16,
-            overflow: "hidden",
-            border: "1px solid #2a2d35",
-            boxShadow: "0 4px 32px rgba(0,0,0,0.5)",
-          }}
-        >
-          {/* Local video preview */}
-          <video
-            id="local-video"
-            ref={videoRef}
-            muted
-            playsInline
-            autoPlay
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              display: "block",
-              transform: source === "webcam" ? "scaleX(-1)" : "none",
+              width: 8,
+              height: 8,
+              borderRadius: "50%",
+              background: "var(--color-emerald)",
+              boxShadow: "0 0 8px var(--color-emerald)",
+              animation: "pulse 2s infinite"
             }}
           />
+          <span style={{ fontFamily: "monospace", fontSize: 12, fontWeight: 700, color: "var(--color-emerald)", letterSpacing: "0.05em" }}>
+            MODEL: ACTIVE
+          </span>
+        </div>
+      </header>
 
-          {/* Idle / stopped placeholder */}
-          {!isActive && !isBusy && (
+      {/* ── Main Layout Body ── */}
+      <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
+        {/* Left Sidebar */}
+        {sidebarOpen && (
+          <aside
+            style={{
+              width: "18rem",
+              background: "var(--bg-panel)",
+              borderRight: "1px solid var(--border-grid)",
+              display: "flex",
+              flexDirection: "column",
+              padding: 20,
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-secondary)", marginBottom: 12 }}>
+              ACTIVE STREAMS
+            </div>
             <div
+              onClick={() => { if(!isActive && !isBusy) setSource("webcam"); }}
               style={{
-                position: "absolute",
-                inset: 0,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "#444",
-                gap: 8,
+                padding: "10px 12px",
+                background: source === "webcam" ? "rgba(79, 70, 229, 0.08)" : "transparent",
+                borderLeft: source === "webcam" ? "4px solid var(--color-indigo)" : "4px solid transparent",
+                color: source === "webcam" ? "var(--color-indigo)" : "var(--text-primary)",
+                fontWeight: source === "webcam" ? 600 : 400,
+                cursor: isActive || isBusy ? "not-allowed" : "pointer",
+                borderRadius: "0 6px 6px 0",
+                marginBottom: 4,
+                fontSize: 14
               }}
             >
-              <span style={{ fontSize: 40 }}>📷</span>
-              <span style={{ fontSize: 14 }}>
-                Select a source and click Start
-              </span>
+              📹 Camera Feed 01 (Webcam)
             </div>
-          )}
+            <div
+              onClick={() => { if(!isActive && !isBusy) setSource("screen"); }}
+              style={{
+                padding: "10px 12px",
+                background: source === "screen" ? "rgba(79, 70, 229, 0.08)" : "transparent",
+                borderLeft: source === "screen" ? "4px solid var(--color-indigo)" : "4px solid transparent",
+                color: source === "screen" ? "var(--color-indigo)" : "var(--text-primary)",
+                fontWeight: source === "screen" ? 600 : 400,
+                cursor: isActive || isBusy ? "not-allowed" : "pointer",
+                borderRadius: "0 6px 6px 0",
+                fontSize: 14
+              }}
+            >
+              🖥️ Web Browser Capture
+            </div>
 
-          {/* Live YOLO Bounding Boxes */}
-          <BoundingBoxOverlay
-            boxes={liveBoxes}
-            videoRef={videoRef}
-            mirrored={source === "webcam"}
-          />
+            <div style={{ flex: 1 }} />
+            <button
+              style={{
+                background: "var(--bg-panel)",
+                border: "1px solid var(--border-grid)",
+                color: "var(--text-primary)",
+                padding: "10px 16px",
+                borderRadius: 8,
+                fontWeight: 600,
+                fontSize: 13,
+                cursor: "pointer"
+              }}
+            >
+              📥 Download Action Logs (.json)
+            </button>
+          </aside>
+        )}
 
-          {/* Caption overlay */}
-          <CaptionOverlay
-            caption={caption}
-            objects={captionObjects}
-            visible={captionVisible}
-            fadeDurationMs={CAPTION_FADE_TRANSITION}
-            reconnecting={reconnecting}
-          />
+        {/* Right Content Area */}
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: 24, overflowY: "auto", gap: 24 }}>
+          
+          {/* Central Video Theater */}
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+            <div
+              id="video-container"
+              style={{
+                position: "relative",
+                width: "100%",
+                maxWidth: 960,
+                aspectRatio: "16/9",
+                background: "#0F172A",
+                borderRadius: 16,
+                overflow: "hidden",
+                boxShadow: "0 4px 24px rgba(0,0,0,0.08)",
+              }}
+            >
+              <video
+                id="local-video"
+                ref={videoRef}
+                muted
+                playsInline
+                autoPlay
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                  display: "block",
+                  transform: source === "webcam" ? "scaleX(-1)" : "none",
+                }}
+              />
+              {!isActive && !isBusy && (
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "rgba(255,255,255,0.3)",
+                    gap: 12,
+                  }}
+                >
+                  <span style={{ fontSize: 48 }}>📹</span>
+                  <span style={{ fontSize: 15, fontWeight: 500 }}>
+                    Stream offline. Select a source and start feed.
+                  </span>
+                </div>
+              )}
+              <BoundingBoxOverlay boxes={liveBoxes} videoRef={videoRef} mirrored={source === "webcam"} />
+              <CaptionOverlay caption={caption} objects={captionObjects} visible={captionVisible} fadeDurationMs={CAPTION_FADE_TRANSITION} reconnecting={reconnecting} />
+            </div>
+
+            {/* Controls Strip */}
+            <div style={{ display: "flex", gap: 12, marginTop: 20 }}>
+              <button
+                onClick={start}
+                disabled={isActive || isBusy}
+                style={{
+                  background: isActive || isBusy ? "#E2E8F0" : "var(--color-indigo)",
+                  color: isActive || isBusy ? "#94A3B8" : "#fff",
+                  border: "none",
+                  padding: "10px 24px",
+                  borderRadius: 8,
+                  fontWeight: 600,
+                  fontSize: 14,
+                  cursor: isActive || isBusy ? "not-allowed" : "pointer",
+                  transition: "background 0.2s"
+                }}
+              >
+                Start Stream Feed
+              </button>
+              <button
+                onClick={stop}
+                disabled={!isActive && !isBusy}
+                style={{
+                  background: "var(--bg-panel)",
+                  color: !isActive && !isBusy ? "#94A3B8" : "var(--text-primary)",
+                  border: "1px solid",
+                  borderColor: !isActive && !isBusy ? "#E2E8F0" : "#CBD5E1",
+                  padding: "10px 24px",
+                  borderRadius: 8,
+                  fontWeight: 600,
+                  fontSize: 14,
+                  cursor: !isActive && !isBusy ? "not-allowed" : "pointer"
+                }}
+              >
+                Pause Capture
+              </button>
+            </div>
+          </div>
+
+          {/* Historical Event Chronology */}
+          <div
+            style={{
+              background: "var(--bg-panel)",
+              borderRadius: 12,
+              border: "1px solid var(--border-grid)",
+              overflow: "hidden",
+              display: "flex",
+              flexDirection: "column",
+              flex: 1,
+              minHeight: 250
+            }}
+          >
+            <div
+              style={{
+                background: "#F1F5F9",
+                padding: "12px 20px",
+                borderBottom: "1px solid var(--border-grid)",
+                fontSize: 13,
+                fontWeight: 700,
+                color: "var(--text-primary)"
+              }}
+            >
+              Real-Time Event Chronology
+            </div>
+            <div style={{ overflowY: "auto", flex: 1 }}>
+              {captionHistory.length === 0 ? (
+                <div style={{ padding: 32, textAlign: "center", color: "var(--text-secondary)", fontSize: 14 }}>
+                  No historical events recorded yet.
+                </div>
+              ) : (
+                captionHistory.map((log, i) => (
+                  <div
+                    key={i}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      padding: "12px 20px",
+                      background: i % 2 === 0 ? "var(--bg-panel)" : "var(--bg-workspace)",
+                      borderBottom: "1px solid var(--border-grid)",
+                      gap: 16
+                    }}
+                  >
+                    <div
+                      style={{
+                        background: "#F1F5F9",
+                        padding: "4px 10px",
+                        borderRadius: 999,
+                        fontFamily: "monospace",
+                        fontSize: 12,
+                        color: "var(--text-secondary)"
+                      }}
+                    >
+                      [ {log.timestamp} ]
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: "monospace",
+                        fontSize: 12,
+                        color: "var(--text-secondary)",
+                        width: 60
+                      }}
+                    >
+                      {log.source}
+                    </div>
+                    <div style={{ fontSize: 14, color: "var(--text-primary)", fontWeight: 500 }}>
+                      {log.text}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* ── Footer info ───────────────────────────────────────────── */}
-        <p style={{ fontSize: 11, color: "#444", marginTop: 12 }}>
-          Captions from <code>microsoft/git-base</code> · Fades after{" "}
-          {CAPTION_FADE_MS / 1000}s · Auto-reconnects on WS drop
-        </p>
-      </main>
+        {/* Right Sidebar for Session Summary */}
+        {status === "stopped" && (
+          <SessionSummarySidebar
+            sessionId={sessionId}
+            serverBaseUrl={SERVER_BASE_URL}
+          />
+        )}
       </div>
-
-      {/* ── Sidebar ───────────────────────────────────────────────── */}
-      {status === "stopped" && (
-        <SessionSummarySidebar
-          sessionId={sessionId}
-          serverBaseUrl={SERVER_BASE_URL}
-        />
-      )}
+      
+      {/* Include the global pulse animation for the active badge */}
+      <style>{`
+        @keyframes pulse {
+          0% { opacity: 1; transform: scale(1); }
+          50% { opacity: 0.5; transform: scale(0.9); }
+          100% { opacity: 1; transform: scale(1); }
+        }
+      `}</style>
     </div>
   );
-}
-
-// ── Button style helper ────────────────────────────────────────────────
-function btnStyle(disabled: boolean, color: string): React.CSSProperties {
-  return {
-    padding: "8px 18px",
-    background: disabled ? "#222" : color,
-    color: disabled ? "#555" : "#fff",
-    border: "none",
-    borderRadius: 8,
-    cursor: disabled ? "not-allowed" : "pointer",
-    fontWeight: 600,
-    fontSize: 13,
-    transition: "background 0.15s ease, opacity 0.15s ease",
-    opacity: disabled ? 0.6 : 1,
-  };
 }

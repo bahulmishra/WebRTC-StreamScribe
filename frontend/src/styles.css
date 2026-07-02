@@ -1,8 +1,22 @@
 :root {
-  color-scheme: light;
+  --bg-workspace: #F8FAFC;
+  --bg-panel: #FFFFFF;
+  --border-grid: #E2E8F0;
+  --text-primary: #0F172A;
+  --text-secondary: #64748B;
+  --color-indigo: #4F46E5;
+  --color-indigo-hover: #4338CA;
+  --color-emerald: #22C55E;
+  
+  font-family: system-ui, -apple-system, sans-serif;
 }
 
 body {
   margin: 0;
-  background: #fff;
+  background: var(--bg-workspace);
+  color: var(--text-primary);
+}
+
+* {
+  box-sizing: border-box;
 }

@@ -138,21 +138,23 @@ class Stage2Worker:
 
     def _process(self, event: ChangeEvent) -> None:
         """Process a single ChangeEvent through the full Stage 2 pipeline."""
-        # ── 2. GIT-base inference ─────────────────────────────────────
-        raw_caption = self._captioner.caption(event.frame, event.prefix)
+        # ── 2a. Visual Embedding Extraction ───────────────────────────
+        pixel_values, embedding = self._captioner.encode_image(event.frame)
 
-        # ── 3. Push into sliding window (before dedup check) ──────────
-        track_ids = {c.track_id for c in event.changes}
+        # ── 2b. Caption dedup filter (Semantic Gate) ──────────────────
+        if not self._dedup.accept(embedding):
+            return  # visually duplicate scene — skip text generation, nothing saved
+
+        # ── 3. GIT-base inference ─────────────────────────────────────
+        raw_caption = self._captioner.caption(event.frame, event.prefix, pixel_values)
+
+        # ── 4. Push into sliding window ───────────────────────────────
         self._window.push(
             event_id=event.event_id,
             timestamp=event.timestamp,
             caption=raw_caption,
-            track_ids=track_ids,
+            embedding=embedding,
         )
-
-        # ── 4. Caption dedup filter ────────────────────────────────────
-        if not self._dedup.accept(raw_caption, track_ids):
-            return  # duplicate — nothing broadcast, nothing saved
 
         # ── 5a. Broadcast CaptionEvent to WebSocket clients ───────────
         self._broadcaster.emit(raw_caption, event)

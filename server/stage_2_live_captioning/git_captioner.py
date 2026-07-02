@@ -15,7 +15,7 @@ Prefix injection mechanism (§5.6):
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 
@@ -96,7 +96,34 @@ class GITCaptioner:
     # Public API
     # ------------------------------------------------------------------
 
-    def caption(self, frame: np.ndarray, prefix: str) -> str:
+    def encode_image(self, frame: np.ndarray) -> tuple[Any, Any]:
+        """
+        Run the image through the vision encoder to get pixel_values and a 1D visual embedding.
+        
+        Returns:
+            pixel_values: torch.Tensor shape (1, C, H, W)
+            embedding: torch.Tensor shape (hidden_dim,) mean-pooled from patch embeddings.
+        """
+        if not self._loaded:
+            self.load()
+
+        import torch
+        from PIL import Image
+
+        pil_image = Image.fromarray(frame[:, :, ::-1])
+        inputs = self._processor(images=pil_image, return_tensors="pt")
+        pixel_values = inputs["pixel_values"].to(self._device)
+        if self._fp16:
+            pixel_values = pixel_values.half()
+
+        with torch.inference_mode():
+            vision_outputs = self._model.git.image_encoder(pixel_values)
+            # mean pooling over the patches (dim=1) -> shape (hidden_dim,)
+            embedding = vision_outputs.last_hidden_state.mean(dim=1).squeeze(0)
+            
+        return pixel_values, embedding
+
+    def caption(self, frame: np.ndarray, prefix: str, pixel_values: Optional[Any] = None) -> str:
         """
         Generate a natural-language caption for one BGR numpy frame.
 
@@ -104,6 +131,8 @@ class GITCaptioner:
             frame:  np.ndarray, shape (H, W, 3), BGR channel order.
             prefix: Natural-language prefix from TextPrefixBuilder.
                     Injected as forced start tokens — GIT continues from here.
+            pixel_values: Optional pre-computed pixel_values tensor to avoid 
+                          re-running the processor on the image.
 
         Returns:
             Caption string (never empty; falls back to YOLO-derived string
@@ -113,7 +142,7 @@ class GITCaptioner:
             self.load()
 
         try:
-            return self._generate(frame, prefix)
+            return self._generate(frame, prefix, pixel_values)
         except Exception as exc:
             logger.error("GIT inference error: %s", exc)
             return f"{prefix}."   # graceful fallback — prefix itself is meaningful
@@ -122,25 +151,29 @@ class GITCaptioner:
     # Private
     # ------------------------------------------------------------------
 
-    def _generate(self, frame: np.ndarray, prefix: str) -> str:
+    def _generate(self, frame: np.ndarray, prefix: str, pixel_values: Optional[Any] = None) -> str:
         """Run the actual HuggingFace forward pass."""
         import torch  # deferred
         from PIL import Image  # deferred
 
-        # Convert BGR numpy → RGB PIL (CLIP encoder expects RGB).
-        pil_image = Image.fromarray(frame[:, :, ::-1])
+        if pixel_values is None:
+            # Convert BGR numpy → RGB PIL (CLIP encoder expects RGB).
+            pil_image = Image.fromarray(frame[:, :, ::-1])
+            # Processor encodes both image pixels and prefix tokens.
+            inputs = self._processor(
+                images=pil_image,
+                text=prefix,
+                return_tensors="pt",
+            )
+            pixel_values = inputs["pixel_values"].to(self._device)
+            if self._fp16:
+                pixel_values = pixel_values.half()
+            input_ids = inputs.get("input_ids")
+        else:
+            # We already have pixel_values, just process the text.
+            inputs = self._processor(text=prefix, return_tensors="pt")
+            input_ids = inputs.get("input_ids")
 
-        # Processor encodes both image pixels and prefix tokens.
-        inputs = self._processor(
-            images=pil_image,
-            text=prefix,
-            return_tensors="pt",
-        )
-
-        pixel_values = inputs["pixel_values"].to(self._device)
-        if self._fp16:
-            pixel_values = pixel_values.half()
-        input_ids = inputs.get("input_ids")
         if input_ids is not None:
             input_ids = input_ids.to(self._device)
 

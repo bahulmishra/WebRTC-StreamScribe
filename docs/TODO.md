@@ -121,6 +121,15 @@ Rules you must follow:
 
 ---
 
+## Phase 7 — Architectural Refactor (Semantic Deduplication)
+
+- [x] Shift deduplication to GIT visual embeddings (Cosine Similarity) instead of YOLO track IDs.
+- [x] Keep `PrefixBuilder` for YOLO object injection, but use embeddings for temporal gating.
+- [x] Refactor `Stage2Worker` to compute embeddings *before* text generation to skip generation on duplicate scenes.
+- [x] Offload "dwell time" calculation to Stage 3; remove temporal logic from `SlidingWindowBuffer` and `SchemaFormatter`.
+
+---
+
 ## 🔄 End-of-Session Update Prompt
 
 > When you are done working in a session, say **"update docs"** and the LLM will run this automatically.

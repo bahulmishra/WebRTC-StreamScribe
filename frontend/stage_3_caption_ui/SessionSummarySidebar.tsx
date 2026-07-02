@@ -62,8 +62,8 @@ export function SessionSummarySidebar({ sessionId, serverBaseUrl, onClose }: Ses
       style={{
         width: 320,
         minWidth: 320,
-        background: "#161920",
-        borderLeft: "1px solid #2a2d35",
+        background: "var(--bg-panel)",
+        borderLeft: "1px solid var(--border-grid)",
         padding: 20,
         display: "flex",
         flexDirection: "column",
@@ -73,14 +73,14 @@ export function SessionSummarySidebar({ sessionId, serverBaseUrl, onClose }: Ses
       }}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-        <h2 style={{ margin: 0, fontSize: 16, color: "#fff" }}>Session Summary</h2>
+        <h2 style={{ margin: 0, fontSize: 16, color: "var(--text-primary)" }}>Session Summary</h2>
         {onClose && (
           <button
             onClick={onClose}
             style={{
               background: "transparent",
               border: "none",
-              color: "#888",
+              color: "var(--text-secondary)",
               cursor: "pointer",
               fontSize: 18,
             }}
@@ -113,8 +113,8 @@ export function SessionSummarySidebar({ sessionId, serverBaseUrl, onClose }: Ses
           )}
 
           <div>
-            <h3 style={{ fontSize: 13, color: "#1a73e8", marginBottom: 8, textTransform: "uppercase", letterSpacing: 1 }}>Narrative</h3>
-            <p style={{ fontSize: 14, color: "#e8e8e8", lineHeight: 1.6, margin: 0 }}>
+            <h3 style={{ fontSize: 13, color: "var(--color-indigo)", marginBottom: 8, textTransform: "uppercase", letterSpacing: 1 }}>Narrative</h3>
+            <p style={{ fontSize: 14, color: "var(--text-primary)", lineHeight: 1.6, margin: 0 }}>
               {data.narrative || "No narrative generated."}
             </p>
           </div>
