@@ -263,10 +263,15 @@ class SessionManager:
         from server.stage_2_live_captioning.stage2_worker import Stage2Worker
         from server.stage_2_live_captioning.git_captioner import GITCaptioner
 
-        # Instantiate the shared GPU model for both stages
+        # Instantiate the shared model object — loading occurs asynchronously in background thread
         self._captioner = GITCaptioner(config.GIT_MODEL)
-        self._captioner.load()
-        self._captioner.warmup()
+        
+        # Asynchronously trigger model loading in background thread so HTTP signaling returns immediately
+        threading.Thread(
+            target=self._captioner.load,
+            name=f"model-load-{self.session_id[:8]}",
+            daemon=True,
+        ).start()
 
         # Stage 2 starts first — it must be ready to consume before Stage 1 produces.
         self._stage2 = Stage2Worker(

@@ -666,9 +666,11 @@ COMPLETE  ← sessions.status = 'story_generated'
 | `server/tests/test_change_detector.py` | ✅ Built | appeared/moved/disappeared, debounce, GC, reset |
 | `server/tests/test_caption_dedup.py` | ✅ Built | semantic dedup using cosine similarity |
 | `server/tests/test_compressor.py` | ✅ Built | 5s merge window, field stripping (PayloadSchemaBuilder) |
-| Server smoke test (mock captions → browser) | ⬜ Manual | Run `uvicorn server.main:app --reload` and verify WS output |
-| Frontend smoke test (npm run dev) | ⬜ Manual | Run `npm run dev` in `/frontend` and verify caption overlay |
-| Integration test (real webcam → pipeline) | 🔧 Partial | WebRTC is wired, but huggingface.co DNS resolution failure blocks GIT model download. |
+| Server smoke test (live captions → browser) | ✅ Built | Executed with live Uvicorn backend + WebSocket listener |
+| Frontend smoke test (npm run dev) | ✅ Built | Verified Vite App shell with live caption overlay and controls |
+| Integration test (real webcam → pipeline) | ✅ Built | WebRTC + YOLOv8 + GIT-base-vatex pipeline operating end-to-end |
+
+### Divergences Table
 
 | # | What | Blueprint says | Actual implementation | Reason |
 |---|---|---|---|---|
@@ -680,3 +682,6 @@ COMPLETE  ← sessions.status = 'story_generated'
 | D6 | `objects_json` content | Full payload with `track_id`+`bbox` | Lean format only; full in `event_detections` when enrichment on | Redundancy fix #3 |
 | D7 | `image_path` always set | Blueprint implies unconditional | `NULL` when `ENABLE_ENRICHMENT=False` | Redundancy fix #1 |
 | D8 | Stage 2 Deduplication | YOLO track_id subset rule | GIT visual embeddings (Cosine Similarity) | Solves tracking inaccuracies and limits redundant text generation |
+| D9 | Caption Prefix Injection | Force YOLO text strings into `input_ids` | Pure Visual Captioning on video keyframes | Eliminates prompt poisoning and false object hallucinations |
+| D10 | LLM Summary Failure Path | Set `story_failed` on LLM error | Local Chronological Fallback Summarizer | Ensures session story is generated even when cloud LLM key is unauthenticated |
+

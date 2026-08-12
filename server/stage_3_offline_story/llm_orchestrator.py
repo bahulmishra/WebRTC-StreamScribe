@@ -66,13 +66,36 @@ class LLMOrchestrator:
         Returns:
             Final narrative string.
         """
-        if not chunks:
+        if not chunks or not any(chunks):
             return "No events were captured during this session."
 
-        if len(chunks) == 1:
-            return self._map_call(chunks[0])
+        try:
+            if len(chunks) == 1:
+                return self._map_call(chunks[0])
+            return self._map_reduce(chunks)
+        except Exception as exc:
+            logger.warning(
+                "Cloud LLM generation failed (%s) — using local chronological narrative fallback.", exc
+            )
+            return self._generate_local_fallback(chunks)
 
-        return self._map_reduce(chunks)
+    def _generate_local_fallback(self, chunks: List[List[Dict[str, Any]]]) -> str:
+        """Fallback local narrative summarizer when Cloud LLM API is unavailable or unauthenticated."""
+        all_events = [e for chunk in chunks for e in chunk]
+        if not all_events:
+            return "No events were captured during this session."
+
+        sentences = []
+        for e in all_events:
+            cap = e.get("caption", "").rstrip(".")
+            if cap:
+                sentences.append(f"{cap}.")
+
+        if not sentences:
+            return f"Session captured {len(all_events)} events chronologically."
+
+        narrative = " ".join(sentences)
+        return f"Chronological Session Narrative: {narrative}"
 
     # ------------------------------------------------------------------
     # Private

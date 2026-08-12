@@ -26,7 +26,7 @@ class CaptionDedupFilter:
     Stateful — _last_embedding is updated on every accept.
     """
 
-    def __init__(self, threshold: float = 0.95) -> None:
+    def __init__(self, threshold: float = 0.985) -> None:
         self._last_embedding: Optional[Any] = None
         self._threshold = threshold
 

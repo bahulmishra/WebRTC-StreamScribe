@@ -138,10 +138,11 @@ class Stage2Worker:
         self._event_count += 1
 
         # ── 2b. Caption dedup filter (Semantic Gate) ──────────────────
-        # Bypass gate during warmup (first 2 events) to combat padded-frame dup loop,
-        # but ALWAYS evaluate .accept() so it updates its internal baseline embedding.
+        # Bypass gate during warmup (first 2 events) or when structural object changes occur
+        has_structural_change = any(getattr(c, "action", "") in ("appeared", "disappeared") for c in event.changes)
         accepted_by_dedup = self._dedup.accept(event.embedding)
-        if not accepted_by_dedup and self._event_count > 2:
+        if not accepted_by_dedup and not has_structural_change and self._event_count > 2:
+            logger.info("Stage2Worker: visual dedup gate dropped duplicate scene (event_id=%s)", event.event_id)
             return  # visually duplicate scene — skip text generation, nothing saved
 
         # ── 3. GIT-base inference (Native Single Pass) ─────────────────

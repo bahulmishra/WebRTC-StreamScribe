@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Set
+from typing import Set, Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -14,7 +14,7 @@ from server.stage_1_frame_ingestion.webcam_capture import consume_track
 router = APIRouter()
 
 # Keep active peer connections alive (avoid garbage collection)
-_peer_connections: Set[RTCPeerConnection] = set()
+_peer_connections: Set[Any] = set()
 
 
 class SignalingOfferIn(BaseModel):
@@ -64,10 +64,12 @@ async def signaling_offer(payload: SignalingOfferIn) -> SignalingOfferOut:
     # Real WebRTC integration (Phase 3 — aiortc PeerConnection + track callbacks).
     # Imported lazily so MOCK_MODE can run without aiortc installed (the server
     # is meant to boot for frontend dev without GPU/WebRTC dependencies).
-    from aiortc import RTCPeerConnection, RTCSessionDescription
+    from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, RTCIceServer
 
     offer = RTCSessionDescription(sdp=payload.sdp, type=payload.type)
-    pc = RTCPeerConnection()
+    stun_url = getattr(config, "WEBRTC_STUN_SERVER", "")
+    ice_servers = [RTCIceServer(urls=stun_url)] if stun_url and not stun_url.startswith("stun:stun.l.google.com") else []
+    pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=ice_servers))
     _peer_connections.add(pc)
 
     @pc.on("connectionstatechange")

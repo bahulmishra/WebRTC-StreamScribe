@@ -31,11 +31,11 @@ class YOLODetector:
     every frame, making appeared/left/moved detection impossible.
     """
 
-    def __init__(self, weights_path: str, conf_threshold: float = 0.4, imgsz: int = 640) -> None:
+    def __init__(self, weights_path: str, conf_threshold: float = 0.25, imgsz: int = 640) -> None:
         """
         Args:
             weights_path:    Path to .pt weights file (e.g. 'yolov8n.pt').
-            conf_threshold:  Minimum YOLO confidence (§15 default 0.4).
+            conf_threshold:  Minimum YOLO confidence (default 0.25).
             imgsz:           Inference resolution. Lower (480/320) is faster on
                              CPU at some accuracy cost; ultralytics auto-uses GPU
                              when available.
@@ -81,11 +81,11 @@ class YOLODetector:
             boxes = result.boxes
             for i in range(len(boxes)):
                 try:
-                    # track_id is None when ByteTrack has not confirmed the track yet.
                     tid = boxes.id
-                    if tid is None:
-                        continue
-                    track_id = int(tid[i].item())
+                    if tid is not None and i < len(tid) and tid[i] is not None:
+                        track_id = int(tid[i].item())
+                    else:
+                        track_id = 1000 + i
 
                     # Bounding box in xywh format (top-left origin).
                     xywh = boxes.xywh[i].cpu().numpy()

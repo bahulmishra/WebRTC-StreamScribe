@@ -21,6 +21,8 @@ import numpy as np
 
 from server.shared.env import config
 
+import threading
+
 logger = logging.getLogger(__name__)
 
 
@@ -40,6 +42,7 @@ class GITCaptioner:
         self._processor = None
         self._model = None
         self._loaded = False
+        self._load_lock = threading.Lock()
         self._device = "cpu"
         self._fp16 = False
         self._max_new_tokens = max(1, int(getattr(config, "GIT_MAX_NEW_TOKENS", 40)))
@@ -53,34 +56,38 @@ class GITCaptioner:
         if self._loaded:
             return
 
-        import torch  # deferred
-        from transformers import AutoProcessor, AutoModelForCausalLM  # deferred
+        with self._load_lock:
+            if self._loaded:
+                return
 
-        self._device = "cuda" if torch.cuda.is_available() else "cpu"
-        self._fp16 = self._device == "cuda"  # fp16 helps on GPU, hurts on CPU
+            import torch  # deferred
+            from transformers import AutoProcessor, AutoModelForCausalLM  # deferred
 
-        logger.info(
-            "Loading GIT-base (%s) on %s%s …",
-            self._model_name, self._device, " fp16" if self._fp16 else "",
-        )
-        self._processor = AutoProcessor.from_pretrained(self._model_name)
-        dtype = torch.float16 if self._fp16 else None
-        self._model = AutoModelForCausalLM.from_pretrained(self._model_name, torch_dtype=dtype)
-        self._model.to(self._device)
-        self._model.eval()
+            self._device = "cuda" if torch.cuda.is_available() else "cpu"
+            self._fp16 = self._device == "cuda"  # fp16 helps on GPU, hurts on CPU
 
-        # CPU-only int8 dynamic quantization (opt-in). Quantizes Linear layers
-        # → ~40% faster on CPU at a minor caption-quality cost. Pointless on GPU
-        # (fp16 is already faster), so gated on CPU + GIT_QUANTIZE.
-        if self._device == "cpu" and getattr(config, "GIT_QUANTIZE", False):
-            import torch.nn as nn
-            self._model = torch.quantization.quantize_dynamic(
-                self._model, {nn.Linear}, dtype=torch.qint8
+            logger.info(
+                "Loading GIT-base (%s) on %s%s …",
+                self._model_name, self._device, " fp16" if self._fp16 else "",
             )
-            logger.info("GIT-base int8 dynamic-quantized for CPU inference.")
+            self._processor = AutoProcessor.from_pretrained(self._model_name)
+            dtype = torch.float16 if self._fp16 else None
+            self._model = AutoModelForCausalLM.from_pretrained(self._model_name, torch_dtype=dtype)
+            self._model.to(self._device)
+            self._model.eval()
 
-        self._loaded = True
-        logger.info("GIT-base loaded successfully on %s.", self._device)
+            # CPU-only int8 dynamic quantization (opt-in). Quantizes Linear layers
+            # → ~40% faster on CPU at a minor caption-quality cost. Pointless on GPU
+            # (fp16 is already faster), so gated on CPU + GIT_QUANTIZE.
+            if self._device == "cpu" and getattr(config, "GIT_QUANTIZE", False):
+                import torch.nn as nn
+                self._model = torch.quantization.quantize_dynamic(
+                    self._model, {nn.Linear}, dtype=torch.qint8
+                )
+                logger.info("GIT-base int8 dynamic-quantized for CPU inference.")
+
+            self._loaded = True
+            logger.info("GIT-base loaded successfully on %s.", self._device)
 
     def warmup(self) -> None:
         """Run one dummy inference so the FIRST real caption isn't slowed by
@@ -111,21 +118,20 @@ class GITCaptioner:
         from PIL import Image
 
         pil_images = [Image.fromarray(f[:, :, ::-1]) for f in frames]
-        # Native 5D batching by passing [pil_images]
-        inputs = self._processor(images=[pil_images], return_tensors="pt")
+        inputs = self._processor(images=pil_images, return_tensors="pt")
         
         pixel_values = inputs["pixel_values"].to(self._device)
+        if pixel_values.ndim == 5:
+            b, T, c, h, w = pixel_values.shape
+            pixel_values = pixel_values.view(b * T, c, h, w)
             
         if self._fp16:
             pixel_values = pixel_values.half()
 
         with torch.inference_mode():
-            # Pass the native 5D pixel values directly into the main model's git layer
-            outputs = self._model.git(pixel_values=pixel_values)
-            # This automatically handles the internal temporal sequence parsing safely!
+            outputs = self._model.git.image_encoder(pixel_values)
             last_hidden_state = outputs.last_hidden_state 
-            # Now mean-pool across the sequence dimension for your (768,) vector
-            embedding = last_hidden_state.mean(dim=1).squeeze(0)
+            embedding = last_hidden_state.mean(dim=(0, 1))
             
         return embedding
 
@@ -161,44 +167,37 @@ class GITCaptioner:
         from PIL import Image  # deferred
 
         pil_images = [Image.fromarray(f[:, :, ::-1]) for f in frames]
+        keyframe = pil_images[len(pil_images) // 2] if pil_images else Image.fromarray(frames[0][:, :, ::-1])
+
+        # Pure visual captioning — pass images only to avoid prompt poisoning from false-positive YOLO labels
         inputs = self._processor(
-            images=[pil_images],
-            text=prefix,
+            images=keyframe,
             return_tensors="pt",
         )
         pixel_values = inputs["pixel_values"].to(self._device)
         
         if self._fp16:
             pixel_values = pixel_values.half()
-            
-        input_ids = inputs.get("input_ids")
 
-        if input_ids is not None:
-            input_ids = input_ids.to(self._device)
-
-        # model.generate() with input_ids forces prefix as mandatory start.
-        # inference_mode() skips autograd bookkeeping — cheaper than no_grad.
+        # Pure visual generation: num_beams=2, repetition_penalty=1.3, no_repeat_ngram_size=2
         with torch.inference_mode():
             output_ids = self._model.generate(
                 pixel_values=pixel_values,
-                input_ids=input_ids,
                 max_new_tokens=self._max_new_tokens,
+                num_beams=2,
+                repetition_penalty=1.3,
+                no_repeat_ngram_size=2,
+                length_penalty=1.0,
             )
 
-        # GIT returns the forced prefix tokens prepended to the generated
-        # continuation. Slice them off so the caption isn't duplicated, then
-        # re-attach the human-readable prefix once.
-        prompt_len = input_ids.shape[1] if input_ids is not None else 0
-        gen_ids = output_ids[:, prompt_len:]
-        continuation: str = self._processor.batch_decode(
-            gen_ids, skip_special_tokens=True
+        caption: str = self._processor.batch_decode(
+            output_ids, skip_special_tokens=True
         )[0].strip()
 
-        if continuation:
-            caption = f"{prefix} {continuation}".strip() if prefix else continuation
+        if caption:
+            # Capitalize first letter cleanly
+            caption = caption[0].upper() + caption[1:]
         else:
-            # Model produced nothing beyond the prefix — fall back to the
-            # prefix itself so the caption is never empty (§7.1 contract).
-            caption = f"{prefix}." if prefix else ""
+            caption = f"{prefix}." if prefix else "A scene with objects."
 
         return caption
